@@ -1710,6 +1710,9 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     try:
         fig = check_rules.load_figure(out)
         result = check_rules.run_checks(fig)
+        # the first drawing's verdict, before any automatic fix: how far the layout alone got
+        first_drawing = {'failed': list(result['failed']),
+                         'findings': {n: result['checks'][n]['findings'] for n in result['failed']}}
         short, hooks_fig = {}, None
         if native_backend:
             retry_counts['retry_short_hooks'] = {'draws': 0}
@@ -1860,7 +1863,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         lines.append(LAYOUT_NEXT)
     audit = check_rules.audit_lines(fig.features)
     _write_state(out, checks={'result': result, 'times_s': times,
-                             'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts},
+                             'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts,
+                             'first_drawing': first_drawing},
                  summary=lines + audit)
     for line in lines + audit:                       # the audit items are the agent's next step
         if not line.startswith('WARNING:'):          # a warning asks nothing of the agent

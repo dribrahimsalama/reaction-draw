@@ -4,7 +4,7 @@ These checks cover overlaps, hidden atom symbols, and the [rules](rules.md). The
 
 ## Detectors
 
-`check_rules.py` has 58 detectors:
+`check_rules.py` has 59 detectors:
 
 | Checks | Detectors |
 |---|---|
