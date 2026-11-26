@@ -36,6 +36,7 @@ FORM_FOLD = 2.5             # a bond formed inside one molecule whose atoms stan
 FORM_NEAR = 2.0             # to bring them this near (fold_forming)
 CAP = 0.716                 # cap height of Arial per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
+SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
 
 # Arial (= Helvetica, Liberation Sans) advance widths per 1000 em, ASCII
 _ARIAL = dict(zip(' !"#$%&\'()*+,-./', (278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278)))
@@ -1075,6 +1076,10 @@ class Layout(object):
             if dx <= 0:
                 return (x + 0.15, y - h / 2, x + 0.15 + w, y + h / 2)
             return (x - 0.15 - w, y - h / 2, x - 0.15, y + h / 2)
+        # a +1 or -1 charge drawn without a circle: the drawing writes its sign at the end of the label's line, past the H
+        # of an HnX label, or across from stacked H (about 4 pt and a small gap)
+        sign = SIGN_ROOM if (kind == 'atom' and abs(a['charge']) == 1 and not specutil._is_monatomic_ion(self.sp[sid], a)
+                             and not a.get('radical') and not self.spec.get('drawing', {}).get('charge_circles', True)) else 0.0
         if kind == 'atom' and a['symbol'] != 'H' and plain.startswith(a['symbol'] + 'H') and len(nbrs) >= 2:
             # Octet stacks the H of a label (NH) above or below the symbol when its two or more bonds point steeply
             # down or up (render.ts: steeper than 70 degrees from horizontal)
@@ -1084,11 +1089,11 @@ class Layout(object):
                 sym = text_width(a['symbol'], size, self.style['bond_length_pt'])
                 hw = max(sym, label_width(plain.replace(a['symbol'], '', 1), size, self.style['bond_length_pt']))
                 if vy > 0:                         # bonds go down: the H on top
-                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low)
-                return (x - hw / 2, y - h / 2 - 0.05, x + hw / 2, y + h / 2 + 1.25 * h + low)
+                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
+                return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
         if plain[:1] == 'H' and a['symbol'] != 'H' and kind == 'atom' or (kind == 'abbrev' and dx > 0.25):
-            return (x + first / 2 - w, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
-        return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w, y + h / 2 + 0.05 + low)
+            return (x + first / 2 - w - sign, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
+        return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
 
     def bbox(self, sids):
         xs, ys = [], []
