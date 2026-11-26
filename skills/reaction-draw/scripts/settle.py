@@ -59,6 +59,10 @@ CIRCLE_OFF = 0.3            # the circle's middle this far (bonds) outside the l
 SEAT_BOND_DEG = 35.0        # a seat this near (degrees) the direction of one of the atom's bonds is taken by the bond
 CORRIDOR_DEG = 75.0         # ... and this near the direction of a curved arrow's other end, by the arrow (adapter.ts)
 SEAT_LEAST_DEG = 26.0       # with no open seat, the drawing still keeps a circle this far from the atom's bonds
+PAIR_OFF = 0.14             # a reacting lone pair's two dots (adapter.ts placeLonePairs): their middle this far (bonds)
+                            # outside the label box,
+PAIR_DEPTH = 0.06           # ... their half extent (bonds) along the seat's direction (a dot's 0.9 pt radius),
+PAIR_SPAN = 0.19            # ... and across it (dots 3.8 pt apart)
 AXIAL = np.array([(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)])
                             # the seats a circle can own: on a diagonal it stands too far from its letter (adapter.ts)
 PAIR_EXTRA = {}             # {frozenset of two species ids: bonds}: white these two molecules need beyond SPECIES_GAP,
@@ -202,6 +206,10 @@ class Panel(object):
                           for f in (ar['from'],) if f.get('atom2') is None and (f['sid'], f['atom']) in aims
                           and ar.get('electrons', 2) == 2
                           and any((r['sid'], r['atom']) == (f['sid'], f['atom']) for r in panel_spec['lone_pairs'])}
+        # the same atoms with the arrow's own far end only (adapter.ts pairSeat aims the dots at it): {(sid, map): refs}
+        self.pair_ends = {(f['sid'], f['atom']): [(r['sid'], m) for r in lr._ends(ar['to']) for m in (r['atom'], r.get('atom2'))
+                                                  if m is not None and r['sid'] in sids]
+                          for ar in panel_spec['arrows'] for f in (ar['from'],) if (f['sid'], f['atom']) in self.pair_aims}
         circled = lay.spec.get('drawing', {}).get('charge_circles', True)
         self.extras = []
         for sid in sids:
@@ -507,6 +515,72 @@ class Panel(object):
             out += np.where(open_ | ~np.isfinite(fallback), 0.0, fallback)
         return out
 
+    def _pair_index(self, present):
+        """Per reacting lone pair of present's molecules: (molecule k, atom index, label index or -1, neighbor indices,
+        target indices, sid, map), with the indices into the score's pts and boxes."""
+        key = ('pairs',) + tuple(present)
+        if key not in self._item_cache:
+            refs, labs, n_at, n_lab = {}, {}, 0, 0
+            for sid in present:
+                inf = self.info[sid]
+                for j, m in enumerate(inf['maps']):
+                    refs[(sid, m)] = n_at + j
+                for j, i in enumerate(inf['labeled']):
+                    labs[(sid, inf['maps'][i])] = n_lab + j
+                n_at += len(inf['maps'])
+                n_lab += len(inf['labeled'])
+            out = []
+            for (sid, m), ends in self.pair_ends.items():
+                tg = [refs[t] for t in ends if t in refs and t != (sid, m)]
+                if sid not in present or not tg:
+                    continue
+                mol = self.lay.mol[sid]
+                nb = [refs[(sid, mol.map[j])] for j in mol.adj[mol.idx[m]]]
+                out.append((present.index(sid), refs[(sid, m)], labs.get((sid, m), -1), nb, tg, sid, m))
+            self._item_cache[key] = out
+        return self._item_cache[key]
+
+    def _pairs_short(self, present, pts, boxes, shapes, atoms):
+        """For each reacting lone pair, how far its two dots fall short of SPECIES_GAP from the other molecules' ink
+        (bonds), summed.  The drawing seats them (adapter.ts pairSeat) on the axial seat nearest the arrow's far end
+        among those SEAT_BOND_DEG or more from the atom's bonds and within 90 degrees of that end; the dots have no other
+        seat, so their shortfall always counts.  The ends of a hydrogen bond are exempt as in _gap."""
+        R, g = len(pts), layout.SPECIES_GAP
+        out = np.zeros(R)
+        for k, atom, lab, nb, tg, sid, m in self._pair_index(present):
+            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
+            if not others:
+                continue
+            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
+            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
+                              for x in others for v in atoms[x]], dtype=bool)
+            if not free.any():
+                continue
+            O = O[:, free]
+            dirs, p = AXIAL, pts[:, atom]
+            ok = np.ones((R, len(dirs)), dtype=bool)
+            for j in nb:
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(SEAT_BOND_DEG))
+            toward = (pts[:, tg].mean(axis=1) - p) @ dirs.T                               # (R, S)
+            ok &= toward >= -1e-9
+            seated = ok.any(axis=1)
+            d = dirs[np.where(ok, toward, -np.inf).argmax(axis=1)]                        # (R, 2)
+            axis_x = np.abs(d[:, 0]) > 0.5
+            if lab >= 0:
+                b = boxes[:, lab]
+                c = (b[:, :2] + b[:, 2:]) / 2
+                edge = np.where(axis_x, (b[:, 2] - b[:, 0]) / 2, (b[:, 3] - b[:, 1]) / 2)
+            else:
+                c, edge = p, np.zeros(R)
+            mid = c + d * (edge + PAIR_OFF)[:, None]
+            half = np.stack((np.where(axis_x, PAIR_DEPTH, PAIR_SPAN), np.where(axis_x, PAIR_SPAN, PAIR_DEPTH)), axis=1)
+            dots = np.concatenate((mid - half, mid + half), axis=1)                       # (R, 4)
+            gap = lr._box_gaps(dots[:, None], O).min(axis=1)                              # (R,)
+            out += np.where(seated, np.maximum(0.0, g - gap), 0.0)
+        return out
+
     def _gap(self, present, pts, boxes):
         """Sum over pairs of molecules of how far the white between their closest ink falls short of SPECIES_GAP
         (bonds): what check_rules.det_species_gap measures, the two ends of a hydrogen bond between them exempt.  A
@@ -525,7 +599,7 @@ class Panel(object):
             if k.any():
                 bx[:, k] = boxes[:, a[k]]
             shapes.append(bx)
-        out = self._extras_short(present, pts, boxes, shapes, atoms)
+        out = self._extras_short(present, pts, boxes, shapes, atoms) + self._pairs_short(present, pts, boxes, shapes, atoms)
         need = g
         for x in range(len(shapes)):
             for y in range(x + 1, len(shapes)):
