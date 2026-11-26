@@ -521,6 +521,8 @@ function stretchArrowBonds(mol: any, job: any) {
 // pt a circled charge is seated clear of other ink when it can be: check_rules.LETTER_CLEAR_PT keeps it this far from
 // another atom's letters and bonds
 const CHARGE_ROOM = 5;
+// pt a circle keeps from other ink (check_rules.CHARGE_CLEAR_PT)
+const CHARGE_CLEAR = 0.5;
 function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]; ms: number; seats?: {angle: number; cost: number}[]} {
   // only: list the open seats of that atom's ring (best first) without moving it, for seatWithNumbers
   const {f, measure, ratio} = ctx, t0 = now(), fixed = new Set<number>(job.fixedChargeAngles ?? []);
@@ -633,7 +635,9 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   for (const g of (job.sameAtom ?? []) as number[][]) { const m = g.filter((i) => centers.has(i)); if (m.length > 1) { groups.push(m); m.forEach((i) => inGroup.add(i)); } }
   for (const i of todo) if (!inGroup.has(i)) groups.push([i]);
   const rows: any[] = [];
-  const minClear = job.options?.repairCharges ? 4 : 2;
+  // check_rules.py CHARGE_CLEAR_PT (0.5 pt) with 0.1 pt to spare: the saved drawing measures the ink a little apart from
+  // this page's field
+  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (CHARGE_CLEAR + 0.1) * ctx.pt);
   if (only !== undefined) {
     // the seats that keep the ring's rules (one ring's width from another atom's ring included)
     const seats = angles.map((deg, k) => ({k, deg, c: cost(only, k), at: centers.get(only)![k]}))

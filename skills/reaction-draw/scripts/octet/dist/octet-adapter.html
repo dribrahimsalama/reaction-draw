@@ -9471,6 +9471,7 @@ function stretchArrowBonds(mol, job) {
   return rows;
 }
 var CHARGE_ROOM = 5;
+var CHARGE_CLEAR = 0.5;
 function placeCharges(mol, ctx, job, only) {
   const { f, measure, ratio } = ctx, t0 = now(), fixed = new Set(job.fixedChargeAngles ?? []);
   const todo = mol.atoms.map((_, i) => i).filter((i) => mol.atoms[i].circled && Math.abs(mol.atoms[i].charge ?? 0) === 1 && !fixed.has(i) && (only === void 0 || i === only));
@@ -9582,7 +9583,7 @@ function placeCharges(mol, ctx, job, only) {
   }
   for (const i of todo) if (!inGroup.has(i)) groups.push([i]);
   const rows = [];
-  const minClear = job.options?.repairCharges ? 4 : 2;
+  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (CHARGE_CLEAR + 0.1) * ctx.pt);
   if (only !== void 0) {
     const seats = angles.map((deg2, k) => ({ k, deg: deg2, c: cost(only, k), at: centers.get(only)[k] })).filter(({ c, at }) => at && c.clear >= minClear && !c.ownership && (c.sep ?? 0) >= 26 && !c.ringNear && c.total < 1e3).sort((a, b) => a.c.total - b.c.total).map(({ deg: deg2, c }) => ({ angle: deg2, cost: c.total }));
     return { rows: [], ms: now() - t0, seats };
