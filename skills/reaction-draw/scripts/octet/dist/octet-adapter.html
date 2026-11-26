@@ -9515,14 +9515,16 @@ function placeCharges(mol, ctx, job, only) {
   const reacting = new Set((job.curved ?? []).filter((r) => r.electrons !== 1 && r.src.kind === "atom").map((r) => r.src.atoms[0]));
   const speciesOf = (j) => String(job.refs?.[j] ?? "").replace(/:[^:]*$/, "");
   const partnersOf = (i) => new Set(mol.bonds.filter((b) => b.type === HBOND2 && b.atoms.includes(i)).map((b) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]));
-  const reached = new Set((job.curved ?? []).flatMap((r) => [...r.src.atoms, ...r.snk.atoms]).map(speciesOf));
   const foreignRoom = (i, c, Rout) => {
     const mine = speciesOf(i), partners = partnersOf(i);
     let room = Infinity;
     if (!mine) return room;
+    const other = (j) => j !== i && !partners.has(j) && !!speciesOf(j) && speciesOf(j) !== mine;
     pcs.forEach((list, j) => {
-      if (j !== i && !partners.has(j) && speciesOf(j) && speciesOf(j) !== mine && !reached.has(speciesOf(j))) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout);
+      if (other(j)) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout);
     });
+    for (const b of mol.bonds) if (b.type !== HBOND2 && other(b.atoms[0]) && other(b.atoms[1]) && !b.atoms.some((j) => mol.atoms[j].hidden))
+      room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
     return room;
   };
   const cost = (i, k) => {
@@ -9590,7 +9592,7 @@ function placeCharges(mol, ctx, job, only) {
     angles.forEach((_, k) => {
       const cs = g.map((i) => cost(i, k));
       if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return;
-      const s = cs.reduce((t, c) => t + c.total, 0);
+      const s = cs.reduce((t, c) => t + c.total + 1e4 * c.crowded, 0);
       if (s < best) {
         best = s;
         bestK = k;

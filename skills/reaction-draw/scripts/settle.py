@@ -54,6 +54,13 @@ REGROUPED = 7               # other candidates regrouped (_kick) before they are
 KICKS = 2                   # compound moves (_kick) taken per panel at most, each followed by the descent's rounds
 SEATS_TRIED = 3             # seats a hydrogen-bonded molecule starts from for other candidates, in a panel without reacting pairs
 ORBIT = range(60, 360, 60)  # turns (degrees) of a reacting molecule about its partner's end tried for other candidates
+CIRCLE_HALF = 0.26          # half the size (bonds) of a charge circle (7.4 pt across)
+CIRCLE_OFF = 0.3            # the circle's middle this far (bonds) outside the label box
+SEAT_BOND_DEG = 35.0        # a seat this near (degrees) the direction of one of the atom's bonds is taken by the bond
+CORRIDOR_DEG = 75.0         # ... and this near the direction of a curved arrow's other end, by the arrow (adapter.ts)
+SEAT_LEAST_DEG = 26.0       # with no open seat, the drawing still keeps a circle this far from the atom's bonds
+AXIAL = np.array([(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)])
+                            # the seats a circle can own: on a diagonal it stands too far from its letter (adapter.ts)
 PAIR_EXTRA = {}             # {frozenset of two species ids: bonds}: white these two molecules need beyond SPECIES_GAP,
                             # where the drawing found them closer than settle's estimate of their letters
                             # (draw_figure.retry_gap sets it)
@@ -173,6 +180,35 @@ class Panel(object):
             self.info[sid] = {'maps': maps, 'pos': {m: k for k, m in enumerate(maps)}, 'labeled': labeled,
                               'plain': [i for i in range(mol.n) if not mol.labeled(i)], 'bonds': bonds,
                               'side': np.array(side, dtype=float)}
+        # charge circles, which the drawing seats after settle (adapter.ts placeCharges) on an open seat (half a bond from
+        # the other molecules, clear of the atom's bonds and hydrogen bonds and of where its curved arrows go), else on
+        # the seat with the most of that white; the species_gap check measures them: (sid, map, half, off, refs of the
+        # other ends of the atom's curved arrows)
+        panel_spec = lay.panels[lay.pidx[pid]]
+        aims = {}
+        for ar in panel_spec['arrows']:
+            f = ar['from']
+            if f.get('atom2') is None and f['sid'] in sids:
+                aims[(f['sid'], f['atom'])] = [(r['sid'], m) for r in lr._ends(ar['to']) for m in (r['atom'], r.get('atom2'))
+                                               if m is not None and r['sid'] in sids]
+        for ar in panel_spec['arrows']:
+            t = ar['to']
+            if t.get('atom2') is None and t['sid'] in sids:
+                aims.setdefault((t['sid'], t['atom']), []).extend(
+                    (r['sid'], m) for r in lr._ends(ar['from']) for m in (r['atom'], r.get('atom2')) if m is not None and r['sid'] in sids)
+        # an atom whose lone pair a curved arrow starts from: the drawing seats those dots first, on the axial seat
+        # facing the arrow's other end, which the circle cannot take then
+        self.pair_aims = {(f['sid'], f['atom']): aims[(f['sid'], f['atom'])] for ar in panel_spec['arrows']
+                          for f in (ar['from'],) if f.get('atom2') is None and (f['sid'], f['atom']) in aims
+                          and ar.get('electrons', 2) == 2
+                          and any((r['sid'], r['atom']) == (f['sid'], f['atom']) for r in panel_spec['lone_pairs'])}
+        circled = lay.spec.get('drawing', {}).get('charge_circles', True)
+        self.extras = []
+        for sid in sids:
+            mol = lay.mol[sid]
+            for i, a in enumerate(mol.atoms):
+                if circled and abs(a['charge']) == 1 and mol.labeled(i):
+                    self.extras.append((sid, mol.map[i], CIRCLE_HALF, CIRCLE_OFF, aims.get((sid, mol.map[i])) or None))
         self.hb = [(a['sid'], a['atom'], b['sid'], b['atom']) for a, b in lay.panels[lay.pidx[pid]]['hbonds']]
         self.hb_pairs = {frozenset(((sa, ma), (sb, mb))) for sa, ma, sb, mb in self.hb if sa != sb}
         # curved arrows as the chords between their ends: a dotted line across one is a crossing
@@ -375,14 +411,101 @@ class Panel(object):
         if key not in self._item_cache:
             items = self._items(present)
             arrays = [tuple(np.array([r[k] for r in rows]) for k in range(4)) for rows in items]
+            atoms = [[r[4] for r in rows] for rows in items]
             exempts = {}
             for x in range(len(items)):
                 for y in range(x + 1, len(items)):
                     m = np.array([[u is not None and v is not None and frozenset((u, v)) in self.hb_pairs
-                                   for _, _, _, _, v in items[y]] for _, _, _, _, u in items[x]], dtype=bool)
+                                   for v in atoms[y]] for u in atoms[x]], dtype=bool)
                     exempts[(x, y)] = m if m.any() else None
-            self._item_cache[key] = (arrays, exempts)
+            self._item_cache[key] = (arrays, exempts, atoms)
         return self._item_cache[key]
+
+    def _extra_index(self, present):
+        """Per extra of present's molecules: (molecule k, atom index, label index or -1, neighbor indices, target
+        indices or None, half, off, sid, map), with the indices into the score's pts and boxes."""
+        key = ('extras',) + tuple(present)
+        if key not in self._item_cache:
+            refs, labs, n_at, n_lab = {}, {}, 0, 0
+            for sid in present:
+                inf = self.info[sid]
+                for j, m in enumerate(inf['maps']):
+                    refs[(sid, m)] = n_at + j
+                for j, i in enumerate(inf['labeled']):
+                    labs[(sid, inf['maps'][i])] = n_lab + j
+                n_at += len(inf['maps'])
+                n_lab += len(inf['labeled'])
+            out = []
+            for sid, m, half, off, target in self.extras:
+                if sid not in present:
+                    continue
+                mol = self.lay.mol[sid]
+                nb = [refs[(sid, mol.map[j])] for j in mol.adj[mol.idx[m]]]
+                tg = [refs[t] for t in target if t in refs and t != (sid, m)] if target else None
+                # a hydrogen bond's dotted line takes its side like a bond, and more firmly: the drawing may straighten it
+                hbl = [refs[(o, mo)] for sa, ma, o, mo in self.hb if (sa, ma) == (sid, m) and (o, mo) in refs] \
+                    + [refs[(sa, ma)] for sa, ma, o, mo in self.hb if (o, mo) == (sid, m) and (sa, ma) in refs]
+                nb = [(j, SEAT_LEAST_DEG) for j in nb] + [(j, SEAT_BOND_DEG) for j in hbl]
+                pair = [refs[t] for t in self.pair_aims.get((sid, m), ()) if t in refs and t != (sid, m)]
+                out.append((present.index(sid), refs[(sid, m)], labs.get((sid, m), -1), nb, tg or None, half, off, sid, m,
+                            pair or None))
+            self._item_cache[key] = out
+        return self._item_cache[key]
+
+    def _extras_short(self, present, pts, boxes, shapes, atoms):
+        """For each charge circle, how far its best open seat falls short of SPECIES_GAP from the other molecules' ink
+        (bonds), summed: the drawing takes a seat that keeps that white when one is open (adapter.ts placeCharges), so
+        only an atom with none costs.  A seat within SEAT_BOND_DEG of one of the atom's bonds or CORRIDOR_DEG of a curved
+        arrow's other end is not open.  The ends of a hydrogen bond are exempt as in _gap."""
+        R, g = len(pts), layout.SPECIES_GAP
+        out = np.zeros(R)
+        for k, atom, lab, nb, tg, half, off, sid, m, pair in self._extra_index(present):
+            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
+            if not others:
+                continue
+            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
+            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
+                              for x in others for v in atoms[x]], dtype=bool)
+            if not free.any():
+                continue
+            O = O[:, free]
+            dirs = AXIAL                                                                   # (S, 2)
+            p = pts[:, atom]
+            ok = np.ones((R, len(dirs)), dtype=bool)
+            least = np.ones((R, len(dirs)), dtype=bool)
+            for j, least_deg in nb:                                                        # own bonds block their side
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(SEAT_BOND_DEG))
+                least &= (v @ dirs.T) < math.cos(math.radians(least_deg))
+            if pair:                                                                       # the reacting pair's seat
+                v = pts[:, pair].mean(axis=1) - p
+                free_seat = np.where(ok, v @ dirs.T, -np.inf)
+                taken = np.zeros_like(ok)
+                taken[np.arange(R), free_seat.argmax(axis=1)] = True
+                ok &= ~taken
+                least &= ~taken
+            for j in (tg or ()):                                                           # an arrow's way
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(CORRIDOR_DEG))
+            if lab >= 0:
+                b = boxes[:, lab]
+                c = (b[:, :2] + b[:, 2:]) / 2
+                hw, hh = (b[:, 2] - b[:, 0]) / 2, (b[:, 3] - b[:, 1]) / 2
+                with np.errstate(divide='ignore'):
+                    edge = np.minimum(np.where(np.abs(dirs[:, 0]) > 1e-9, hw[:, None] / np.abs(dirs[:, 0]), np.inf),
+                                      np.where(np.abs(dirs[:, 1]) > 1e-9, hh[:, None] / np.abs(dirs[:, 1]), np.inf))
+            else:
+                c, edge = p, np.zeros((R, len(dirs)))
+            mid = c[:, None] + dirs[None] * (edge + off + half)[..., None]                 # (R, S, 2)
+            seat = np.concatenate((mid - half, mid + half), axis=2)
+            d = lr._box_gaps(seat[:, :, None], O[:, None]).min(axis=2)                     # (R, S)
+            short = np.maximum(0.0, g - d)
+            open_ = (ok & (short <= 1e-9)).any(axis=1)
+            fallback = np.where(least, short, np.inf).min(axis=1)
+            out += np.where(open_ | ~np.isfinite(fallback), 0.0, fallback)
+        return out
 
     def _gap(self, present, pts, boxes):
         """Sum over pairs of molecules of how far the white between their closest ink falls short of SPECIES_GAP
@@ -390,7 +513,7 @@ class Panel(object):
         pair of molecules in PAIR_EXTRA asks for that much more."""
         R, g = len(pts), layout.SPECIES_GAP
         shapes = []
-        arrays, exempts = self._gap_arrays(present)
+        arrays, exempts, atoms = self._gap_arrays(present)
         for rows, (kind, a, b, t) in zip(self._items(present), arrays):
             bx = np.zeros((R, len(rows), 4))
             k = kind == 0
@@ -402,7 +525,7 @@ class Panel(object):
             if k.any():
                 bx[:, k] = boxes[:, a[k]]
             shapes.append(bx)
-        out = np.zeros(R)
+        out = self._extras_short(present, pts, boxes, shapes, atoms)
         need = g
         for x in range(len(shapes)):
             for y in range(x + 1, len(shapes)):

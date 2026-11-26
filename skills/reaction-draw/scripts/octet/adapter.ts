@@ -561,17 +561,18 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   const nbrDirs = (i: number) => mol.bonds.filter((b: any) => b.atoms.includes(i) && !b.atoms.some((j: number) => mol.atoms[j].hidden)).map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
   const chosen = new Map<number, Pt>();
   const reacting = new Set<number>((job.curved ?? []).filter((r: CurvedReq) => r.electrons !== 1 && r.src.kind === 'atom').map((r: CurvedReq) => r.src.atoms[0]));
-  // the letters of other molecules that no curved arrow reaches (residues held by hydrogen bonds, whose seats the later
-  // retries keep), apart from the atom's hydrogen-bond partners (check_rules.py species_gap: half a bond of white
-  // between two molecules)
+  // the letters and bonds of every other molecule, apart from the atom's hydrogen-bond partners: check_rules.py
+  // species_gap keeps half a bond of white between two molecules, whether or not a curved arrow joins them
   const speciesOf = (j: number) => String(job.refs?.[j] ?? '').replace(/:[^:]*$/, '');
   const partnersOf = (i: number) => new Set<number>(mol.bonds.filter((b: any) => b.type === HBOND && b.atoms.includes(i)).map((b: any) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]));
-  const reached = new Set<string>(((job.curved ?? []) as CurvedReq[]).flatMap((r) => [...r.src.atoms, ...r.snk.atoms]).map(speciesOf));
   const foreignRoom = (i: number, c: Pt, Rout: number) => {
     const mine = speciesOf(i), partners = partnersOf(i);
     let room = Infinity;
     if (!mine) return room;
-    pcs.forEach((list, j) => { if (j !== i && !partners.has(j) && speciesOf(j) && speciesOf(j) !== mine && !reached.has(speciesOf(j))) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
+    const other = (j: number) => j !== i && !partners.has(j) && !!speciesOf(j) && speciesOf(j) !== mine;
+    pcs.forEach((list, j) => { if (other(j)) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
+    for (const b of mol.bonds) if (b.type !== HBOND && other(b.atoms[0]) && other(b.atoms[1]) && !b.atoms.some((j: number) => mol.atoms[j].hidden))
+      room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
     return room;
   };
   const cost = (i: number, k: number) => {
@@ -642,7 +643,9 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   }
   for (const g of groups) {
     let bestK = -1, best = Infinity;
-    angles.forEach((_, k) => { const cs = g.map((i) => cost(i, k)); if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return; const s = cs.reduce((t, c) => t + c.total, 0); if (s < best) { best = s; bestK = k; } });
+    // with no open seat, the seat that leaves the most of half a bond to the other molecules (species_gap), then the
+    // cheapest
+    angles.forEach((_, k) => { const cs = g.map((i) => cost(i, k)); if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return; const s = cs.reduce((t, c) => t + c.total + 1e4 * c.crowded, 0); if (s < best) { best = s; bestK = k; } });
     // the first open seat, diagonals first: upper right, upper left, lower right, lower left, then right, left, above,
     // below; other directions only when none is open
     const diagonals = [45, 135, 315, 225, 0, 180, 90, 270].map((a) => angles.indexOf(a));
