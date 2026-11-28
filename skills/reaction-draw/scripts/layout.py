@@ -1985,7 +1985,9 @@ class Layout(object):
                     self.place(sid, self.clear_of_panel(sid, self.derive(sid, ref)) if ref else self.history(sid) or self.place_free(sid))
         self.fit_intra_hbonds()
         self.iupac_hbond_spacing()
-        from layout_repair import seat_satellites      # residues held only by hydrogen bonds, where a dotted line crosses
+        from layout_repair import untangle_letters     # a molecule's letters against its own letters and bonds
+        untangle_letters(self)
+        from layout_repair import seat_satellites     # residues held only by hydrogen bonds, where a dotted line crosses
         seat_satellites(self)
         from settle import settle      # one score for every panel decides the last places
         settle(self)

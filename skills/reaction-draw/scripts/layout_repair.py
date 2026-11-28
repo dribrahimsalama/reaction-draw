@@ -1622,3 +1622,87 @@ def seat_satellites(lay):
         for k in ('arrow_chords', 'hbond_panels', 'number_sizes'):
             lay.__dict__.pop(k, None)
         lay.__dict__.update(keep)
+
+
+
+def _letter_shortfall(lay, sid, gap):
+    """How far one species' letters fall short of gap, counted as the letters check counts them: two labels neither
+    bonded to each other nor bonded to one atom, and a label and a bond that ends neither at its atom nor at an atom
+    bonded to it.  The sum of the squared shortfalls (bond lengths)."""
+    mol = lay.mol[sid]
+    _, _, labels, bonds = _species_part(lay, sid)
+    nbr = {sid + ':' + str(mol.map[i]): {sid + ':' + str(mol.map[j]) for j in mol.adj[i]} for i in range(mol.n)}
+    total = 0.0
+    for (ra, a), (rb, b) in itertools.combinations(labels, 2):
+        if rb in nbr[ra] or nbr[ra] & nbr[rb]:
+            continue
+        g = float(_box_gaps(np.array(a, dtype=float), np.array(b, dtype=float)))
+        total += max(0.0, gap - g) ** 2
+    t = np.linspace(0.0, 1.0, 21)
+    for ref, box in labels:
+        for ra, rb, p, q in bonds:
+            if ref in (ra, rb) or ra in nbr[ref] or rb in nbr[ref]:
+                continue
+            g = float(np.min(_pt_box_gaps(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), np.array(box, dtype=float))))
+            total += max(0.0, gap - g) ** 2
+    return total
+
+
+def _crowded_roots(lay, sid, gap):
+    """The atoms whose letters stand closer than gap to another letter or a bond of the same species, and the atoms
+    two bonds around them (a labeled end may collide because its grandparent's branches face inward)."""
+    mol = lay.mol[sid]
+    _, points, labels, bonds = _species_part(lay, sid)
+    near = set()
+    for (ra, a), (rb, b) in itertools.combinations(labels, 2):
+        if _box_gaps(np.array(a, dtype=float), np.array(b, dtype=float)) < gap:
+            near |= {ra, rb}
+    t = np.array([0, .2, .4, .5, .6, .8, 1])
+    for ref, box in labels:
+        for ra, rb, p, q in bonds:
+            if ref in (ra, rb):
+                continue
+            g = _pt_box_gaps(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), np.array(box, dtype=float))
+            if float(np.min(g)) < gap:
+                near.add(ref)
+    ids = {mol.idx[int(r.rsplit(':', 1)[1])] for r in near}
+    for _ in range(2):
+        ids |= {j for i in list(ids) for j in mol.adj[i]}
+    return sorted(ids)
+
+
+def untangle_letters(lay):
+    """Layout.run, before the satellites and settle: a species whose letters come closer than the letters check
+    (LETTER_CLEAR_PT) to its own letters or bonds, counted as the check counts them (_letter_shortfall), tries the
+    branch moves of the automatic layout search (_alternatives) before the first drawing; a move is kept only when it
+    lowers that shortfall without a worse geometry, the best first, at most MAX_MOVES.  At a metal
+    only the moves that keep the bond angles (swaps, reflections) are tried."""
+    from iupac_features import METALS
+    gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
+    original = copy.deepcopy(lay.xy)
+    for sid in list(lay.xy):
+        if lay.sp[sid].get('intra_hbonds') or sid not in lay.mol:
+            continue
+        mol = lay.mol[sid]
+        centers = {str(mol.map[i]) for i, a in enumerate(mol.atoms) if a['symbol'] in METALS}
+        for _ in range(MAX_MOVES):
+            before = _letter_shortfall(lay, sid, gap)
+            if before < 1e-9:
+                break
+            geometry = _species_part(lay, sid)[0]
+            roots = _crowded_roots(lay, sid, gap)
+            xy, best = lay.xy[sid], None
+            for candidate, reason in _alternatives(lay, sid, roots):
+                if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
+                    continue
+                if not _allowed(lay, sid, candidate, original):
+                    continue
+                lay.xy[sid] = candidate
+                after = _letter_shortfall(lay, sid, gap)
+                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 and (best is None or after < best[0]):
+                    best = (after, candidate, reason)
+            lay.xy[sid] = xy
+            if best is None:
+                break
+            lay.xy[sid] = best[1]
+            lay.notes.append('letters untangled before the first drawing: %s' % best[2])
