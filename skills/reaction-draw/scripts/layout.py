@@ -37,6 +37,10 @@ FORM_NEAR = 2.0             # to bring them this near (fold_forming)
 CAP = 0.716                 # cap height of Arial per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
 SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
+LINE_SHOW, LINE_DOT = 0.6, 0.25   # two-label bonds (bonds): the page lengthens one until LINE_SHOW of line shows when an
+                            # arrow uses it or its line would read as a dot (adapter.ts lengthenLabelBonds)
+LABEL_CUT = 1.0 / 3         # how much of a two-label bond each label hides with its gap (bonds; 4.8 pt of line shows on
+                            # most 14.4 pt two-label bonds at 10 pt)
 
 # Arial (= Helvetica, Liberation Sans) advance widths per 1000 em, ASCII
 _ARIAL = dict(zip(' !"#$%&\'()*+,-./', (278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278)))
@@ -1029,9 +1033,42 @@ class Layout(object):
             out[frozenset((mol.map[i], mol.map[j]))] = (mol.map[move], mol.map[other], {mol.map[k] for k in side})
         return out
 
+    def arrow_bonds(self, sid):
+        """Bonds of sid (frozensets of maps) that a curved arrow of its panel starts from or ends at."""
+        out = set()
+        for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']:
+            for e in (ar['from'], ar['to']):
+                if e['sid'] == sid and e['atom2'] is not None:
+                    out.add(frozenset((e['atom'], e['atom2'])))
+        return out
+
     def expanded(self, sid, xy):
-        """Collision and panel measurements use the actual, unextended coordinates."""
-        return dict(xy)
+        """Collision and panel measurements see each two-label bond as the drawing page draws it: a bond that a curved
+        arrow uses, or whose line would read as a dot, grows until LINE_SHOW of line shows, the side in self.moves
+        moving out along the bond (adapter.ts lengthenLabelBonds)."""
+        out = dict(xy)
+        used = None
+        for e, (move, other, side) in self.moves[sid].items():
+            if move not in xy or other not in xy:
+                continue
+            dx, dy = xy[move][0] - xy[other][0], xy[move][1] - xy[other][1]
+            length = math.hypot(dx, dy)
+            if length < 1e-6:
+                continue
+            ux, uy = dx / length, dy / length
+            visible = length - 2 * LABEL_CUT
+            if visible >= LINE_SHOW:
+                continue
+            if visible >= LINE_DOT:
+                if used is None:
+                    used = self.arrow_bonds(sid)
+                if e not in used:
+                    continue
+            grow = LINE_SHOW - max(visible, 0.0)
+            for m in side:
+                if m in out:
+                    out[m] = (out[m][0] + ux * grow, out[m][1] + uy * grow)
+        return out
 
     def points_of(self, sid, xy):
         mol = self.mol[sid]

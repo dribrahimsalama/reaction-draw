@@ -229,8 +229,10 @@ class Panel(object):
         self._item_cache = {}
 
     def geometry(self, sid, places):
-        """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places."""
+        """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places, as the drawing page draws them
+        (Layout.expanded: two-label bonds it lengthens are lengthened)."""
         inf = self.info[sid]
+        places = [self.lay.expanded(sid, xy) for xy in places]
         P = np.array([[xy[m] for m in inf['maps']] for xy in places], dtype=float)
         B = np.array([[self.lay.label_box(sid, inf['maps'][i], xy) for i in inf['labeled']] for xy in places],
                      dtype=float).reshape(len(places), len(inf['labeled']), 4)
@@ -690,9 +692,12 @@ def _moves(lay, pid, sids, seats_now):
     for sid in sids[1:]:
         if lay.sp[sid]['xy']:
             # a molecule placed by hand keeps its shape and place, but shifts whole when it was drawn too close to
-            # another (PAIR_EXTRA)
-            if any(sid in pair for pair in PAIR_EXTRA):
+            # another (PAIR_EXTRA) or stands short of half a bond of white to the rest of the panel
+            clear = lay.clear_of_panel(sid, lay.xy[sid], hbond_ends=True)
+            if any(sid in pair for pair in PAIR_EXTRA) or clear is not lay.xy[sid]:
                 moves.extend(({sid: _shift(lay.xy[sid], dg, d)}, 'shift') for dg in range(0, 360, 45) for d in SHIFTS)
+                if clear is not lay.xy[sid]:
+                    moves.append(({sid: clear}, 'clear'))
             continue
         xy = lay.xy[sid]
         moves.extend(({sid: _shift(xy, dg, d)}, 'shift') for dg in range(0, 360, 45) for d in SHIFTS)
