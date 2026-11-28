@@ -575,6 +575,9 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
     pcs.forEach((list, j) => { if (other(j)) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
     for (const b of mol.bonds) if (b.type !== HBOND && other(b.atoms[0]) && other(b.atoms[1]) && !b.atoms.some((j: number) => mol.atoms[j].hidden))
       room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
+    // the other molecules' lone-pair dots, which species_gap measures too
+    for (const e of base.electrons) if (e.key?.startsWith('pair') && other(e.atom))
+      room = Math.min(room, dist(c, e.at) - Rout - 0.28 * f.size * ratio(mol.atoms[e.atom]));
     return room;
   };
   const cost = (i: number, k: number) => {
