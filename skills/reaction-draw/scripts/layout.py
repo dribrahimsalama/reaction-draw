@@ -2492,17 +2492,22 @@ class Layout(object):
         for r in arrows:
             w = max([text_width(t, size, bpt) for t in (r.get('above'), r.get('below')) if t] or [0.0])
             need[(r['from'], r['to'])] = max(ARROW_MIN, w + 0.8) if r.get('length') is None else float(r['length'])
-        # titles (centered under each panel's anchor, below) of two neighbors in a row keep TITLE_SEP between them:
-        # the gap between the two panels' boxes this needs
+        # titles (centered under each panel's structures, below) of two neighbors in a row keep TITLE_SEP between
+        # them: the gap between the two panels' boxes this needs
         from specutil import plain_text
         title_pt = float(self.style.get('title_size_pt') or size)
+
+        def title_cx(pid):
+            """The middle of the panel's structures (all its species), or of its box when it has none."""
+            p = self.panels[self.pidx[pid]]
+            ab = self.bbox(['%s.%s' % (pid, k) for k in p['species']]) if p['species'] else pboxes[pid]
+            return (ab[0] + ab[2]) / 2.0
 
         def title_span(pid):
             p = self.panels[self.pidx[pid]]
             if not p.get('title'):
                 return None
-            ab = self.bbox(['%s.%s' % (pid, p['species'][0])]) if p['species'] else pboxes[pid]
-            cx, w = (ab[0] + ab[2]) / 2.0, text_width(plain_text(p['title']), title_pt, bpt)
+            cx, w = title_cx(pid), text_width(plain_text(p['title']), title_pt, bpt)
             return cx - w / 2.0, cx + w / 2.0
 
         def title_gap(prev, pid):
@@ -2551,18 +2556,12 @@ class Layout(object):
             column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
             row_gap = max([ROW_GAP] + [L + 0.6 for L in column_lengths])
             y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap
-        # titles: one height per row, centered under each panel's anchor
+        # titles: one height per row, centered under each panel's structures
         titles = {}
         for ri, row in enumerate(rows):
             ty = row_boxes[ri][1] + TITLE_GAP
             for pid in row:
-                p = self.panels[self.pidx[pid]]
-                if p['species']:
-                    ab = self.bbox(['%s.%s' % (pid, p['species'][0])])
-                    cx = (ab[0] + ab[2]) / 2.0
-                else:
-                    cx = (pboxes[pid][0] + pboxes[pid][2]) / 2.0
-                titles[pid] = (cx + offsets[pid][0], ty)
+                titles[pid] = (title_cx(pid) + offsets[pid][0], ty)
         # move everything into the figure frame
         xy_out = {}
         for sid, xy in self.xy.items():
