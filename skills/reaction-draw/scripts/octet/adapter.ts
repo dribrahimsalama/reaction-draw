@@ -1297,6 +1297,14 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   const problems: string[] = [];
   const seatField = seats.length ? new Field(bounds, {boxes: seats.map((b) => pad(b, 2))}) : null;
   const requests: CurvedReq[] = [...(job.curved ?? [])];
+  // an arrow from an atom's electrons (its tail fixed beside the dots) goes before one whose head lands on that atom
+  // (free to come in from any side), so that head is routed around the tail
+  for (let j = 1; j < requests.length; j++) {
+    const b = requests[j];
+    if (b.src.kind !== 'atom') continue;
+    const i = requests.findIndex((a, k) => k < j && a.snk.kind === 'atom' && a.snk.atoms[0] === b.src.atoms[0]);
+    if (i >= 0) { requests.splice(j, 1); requests.splice(i, 0, b); }
+  }
   if (opts.reverseCurved) requests.reverse();
   // of the two fishhooks of one forming bond, the one from an unpaired-electron dot (short, little room) goes first and
   // the one from a bond (a free arc) meets its tip

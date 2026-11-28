@@ -10207,6 +10207,15 @@ function routeArrows(mol, ctx, job, seats = []) {
   const problems = [];
   const seatField = seats.length ? new Field(bounds, { boxes: seats.map((b) => pad(b, 2)) }) : null;
   const requests = [...job.curved ?? []];
+  for (let j = 1; j < requests.length; j++) {
+    const b = requests[j];
+    if (b.src.kind !== "atom") continue;
+    const i = requests.findIndex((a, k) => k < j && a.snk.kind === "atom" && a.snk.atoms[0] === b.src.atoms[0]);
+    if (i >= 0) {
+      requests.splice(j, 1);
+      requests.splice(i, 0, b);
+    }
+  }
   if (opts.reverseCurved) requests.reverse();
   for (let i = 0; i < requests.length; i++) for (let j = i + 1; j < requests.length; j++) {
     const a = requests[i], b = requests[j];
