@@ -19,7 +19,7 @@ ARROW_GAP = 0.75            # space between a reaction arrow and the drawings on
 ARROW_MIN = 3.0             # shortest reaction arrow
 PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
-TITLE_GAP = 0.85            # from the lowest drawing of a row to the middle of its titles
+TITLE_GAP = 0.55            # from the lowest drawing of a row to the middle of its titles (about 4 pt of white above them)
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
                             # panels wrap into rows that fit it, two or more panels to a row
@@ -540,10 +540,12 @@ def depict(sp, force_rdkit=False):
     return {mol.map[i]: (x - x0, y - y0) for i, (x, y) in pos.items()}, [mol.map[i] for i in path]
 
 
-def iupac_positions(mol, positions, kept=()):
+def iupac_positions(mol, positions, kept=(), crowded=None):
     """IUPAC GR-4: move acyclic branches rigidly; do not distort a ring to place a substituent.  kept: four-bond atoms
     carried over from the previous panel, left as they stand when their bonds already form the 60/60/120/120 layout with
-    a terminal bond horizontal or vertical (what the four_bond check asks)."""
+    a terminal bond horizontal or vertical (what the four_bond check asks).  crowded: {index: (x, y)} -> how far the
+    molecule's letters fall short of the letters check; a labeled chain atom on a ring atom turns away from its branched
+    neighbour (as under TURN_LABELED) when that lowers it."""
     import stereochemistry
     pos = dict(positions)
 
@@ -693,11 +695,22 @@ def iupac_positions(mol, positions, kept=()):
                 # a labeled end atom (NH3+) beside a branched group (CO2-): its label would meet the group's labels,
                 # so it turns 30 degrees away (legibility first, GR-4.2.3); a labeled chain atom (an imine NH) too
                 # under TURN_LABELED
+                turned = list(angles)
                 for k, j in enumerate(exo):
-                    if mol.labeled(j) and (len(mol.adj[j]) == 1 or TURN_LABELED and len(mol.adj[j]) == 2) \
-                            and len(mol.adj[exo[1 - k]]) >= 3:
-                        away = 1 if (angles[k] - angles[1 - k]) % 360 < 180 else -1
-                        angles[k] = (angles[k] + 30 * away) % 360
+                    if mol.labeled(j) and len(mol.adj[j]) in (1, 2) and len(mol.adj[exo[1 - k]]) >= 3:
+                        away = 1 if (turned[k] - turned[1 - k]) % 360 < 180 else -1
+                        turned[k] = (turned[k] + 30 * away) % 360
+                        if len(mol.adj[j]) == 1 or TURN_LABELED:
+                            angles[k] = turned[k]
+                if turned != angles and crowded is not None:
+                    # without TURN_LABELED, the chain atom turns only when the 60-degree fan leaves letters too close
+                    for j, degree in zip(exo, angles):
+                        move(i, j, degree)
+                    fan = crowded(pos)
+                    for j, degree in zip(exo, turned):
+                        move(i, j, degree)
+                    if crowded(pos) < fan - 1e-9:
+                        angles = turned
             for j, degree in zip(exo, angles):
                 move(i, j, degree)
     # A forced exterior bisector can expose an old folded branch. Reflect whole
@@ -1132,6 +1145,20 @@ class Layout(object):
             return (x + first / 2 - w - sign, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
         return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
 
+    def letter_shortfall(self, sid, xy):
+        """layout_repair._letter_shortfall of species sid laid out at xy (its maps -> points), at LETTER_CLEAR_PT."""
+        import check_rules
+        from layout_repair import _letter_shortfall
+        had, was = sid in self.xy, self.xy.get(sid)
+        self.xy[sid] = xy
+        try:
+            return _letter_shortfall(self, sid, check_rules.LETTER_CLEAR_PT / self.style['bond_length_pt'])
+        finally:
+            if had:
+                self.xy[sid] = was
+            else:
+                del self.xy[sid]
+
     def bbox(self, sids):
         xs, ys = [], []
         for sid in sids:
@@ -1228,7 +1255,8 @@ class Layout(object):
             self.notes.append('%s: hand coordinates put %d %.2f bonds from %d; set the bonds of %d one bond long in standard seats'
                               % (sid, mol.map[free], was, mol.map[anchor], mol.map[anchor]))
         positioned = iupac_positions(mol, {i: xy[mol.map[i]] for i in range(mol.n)},
-                                     {mol.idx[m] for m in self.kept_centers.get(sid, ())})
+                                     {mol.idx[m] for m in self.kept_centers.get(sid, ())},
+                                     crowded=lambda pos: self.letter_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}))
         changed = [dist(xy[mol.map[i]], positioned[i]) for i in range(mol.n) if mol.map[i] in sp['xy']
                    and dist(xy[mol.map[i]], positioned[i]) > 1e-4]
         if changed:

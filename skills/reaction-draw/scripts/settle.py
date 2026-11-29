@@ -571,8 +571,11 @@ class Panel(object):
             d = dirs[np.where(ok, toward, -np.inf).argmax(axis=1)]                        # (R, 2)
             axis_x = np.abs(d[:, 0]) > 0.5
             if lab >= 0:
+                # the dots stand on the line from the atom along the seat, past the label (render.ts): across the seat
+                # they keep the atom's place (above the N of H2N, not above the middle of the label)
                 b = boxes[:, lab]
                 c = (b[:, :2] + b[:, 2:]) / 2
+                c = np.where(axis_x[:, None], np.stack((c[:, 0], p[:, 1]), axis=1), np.stack((p[:, 0], c[:, 1]), axis=1))
                 edge = np.where(axis_x, (b[:, 2] - b[:, 0]) / 2, (b[:, 3] - b[:, 1]) / 2)
             else:
                 c, edge = p, np.zeros(R)

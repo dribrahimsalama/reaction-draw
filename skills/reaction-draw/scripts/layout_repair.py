@@ -368,6 +368,16 @@ def _allowed(lay, sid, xy, original):
     return all(layout.dist(xy[m], original[sid][m]) <= HAND_LIMIT + 1e-8 for m in lay.sp[sid]['xy'])
 
 
+def _hand_shape_kept(lay, sid, xy, original):
+    """Hand coordinates that fix only part of a molecule keep their own shape (turned and shifted, not mirrored,
+    within HAND_LIMIT), not their place against the atoms the layout placed: the layout already sets that place.  A
+    molecule placed wholly by hand, or by hand at a single atom, keeps every hand atom within HAND_LIMIT (_allowed)."""
+    hand = [m for m in lay.sp[sid]['xy'] if m in xy]
+    if len(hand) < 2 or len(hand) == len(xy):
+        return _allowed(lay, sid, xy, original)
+    return _fit({m: original[sid][m] for m in hand}, {m: xy[m] for m in hand})[1] <= HAND_LIMIT + 1e-8
+
+
 def _turn(xy, root, side, deg, mirror=False, axis=0.0):
     p = xy[root]
     out = dict(xy)
@@ -1695,7 +1705,7 @@ def untangle_letters(lay):
             for candidate, reason in _alternatives(lay, sid, roots):
                 if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
                     continue
-                if not _allowed(lay, sid, candidate, original):
+                if not _hand_shape_kept(lay, sid, candidate, original):
                     continue
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
