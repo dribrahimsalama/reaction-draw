@@ -749,7 +749,12 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
     for (let pairIndex = 0; pairIndex < count; pairIndex++) {
       const key = `pair${pairIndex}`;
       mol.atoms[i].pairs = pairIndex + 1;  // later pairs must not occupy unassigned seats
-      let best = Infinity, angle = 90, axialClear = false;
+      // A count written with the H (the 2 of H2N, H2O) is no atom, but a pair beside it stands near the H: it blocks
+      // its seats first.  When that leaves no clear seat (the pair would go left of the H, where it reads as the H's),
+      // the seats are weighed again with the count left out.
+      let angle = 90, digit = false;
+      for (const countBlocks of [true, false]) {
+      let best = Infinity, bestClear = -Infinity, axialClear = false;
       for (const deg of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
         if (deg % 90 && axialClear) continue;
         mol.atoms[i].angles = {...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg};
@@ -775,7 +780,11 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         // atom and than the other pieces of the atom's own label (the H of NH below the N).
         const ownGap = Math.min(...dots.map((dot) => symbol ? boxDist(dot, symbol) : dist(dot, px[i])));
         let otherGap = Infinity;
-        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('•')) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
+        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('•')) {
+          const count = /^\d+$/.test(q.text);
+          digit ||= count;
+          if (countBlocks || !count) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
+        }
         px.forEach((q, j) => { if (j !== i && !mol.atoms[j].hidden) { const b = ownSymbol(mol, pcs, px, j); for (const dot of dots) otherGap = Math.min(otherGap, b ? boxDist(dot, b) : dist(dot, q)); } });
         if (ownGap >= otherGap) clear = Math.min(clear, 0);
         // the drawn bonds (an H folded into the label is not drawn and takes no seat)
@@ -800,7 +809,9 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h: number) => angDiff(deg, h) < 70) ? 100 : 0;
         const score = Math.max(0, 1 - clear) * 1000 + Math.max(0, 35 - sep) * 30 + (deg % 90 ? 180 : 0) + (away ? 1000 : 0) + hooked
           + (pairIndex === 0 && target ? angDiff(deg, want) : -sep * 0.2);
-        if (score < best) { best = score; angle = deg; }
+        if (score < best) { best = score; angle = deg; bestClear = clear; }
+      }
+      if (bestClear >= 1 || !digit) break;
       }
       used.push(angle);
     }

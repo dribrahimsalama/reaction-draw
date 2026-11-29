@@ -29,6 +29,9 @@ NEAR_DIST = 1.3             # default distance of a "near" placement of a specie
 TURN_LABELED = False        # True: a labeled chain atom (an imine NH) beside a branched group on a ring atom turns away
                             # as a labeled end atom does (a layout draw_figure.retry_turn tries for a figure whose
                             # letters were drawn too close)
+HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
+HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG
+                            # of the atom's open side, from the molecule's other bonds, letters and charge circles
 TEXT_NEAR_GAP = 0.8         # default distance of a "near" text: from the atom to the near edge of the text
 TEXT_APART = 0.8            # white space kept between two names of different molecules (texts, residue names), so
                             # that each reads as its own molecule's (check_rules.TEXT_APART_BONDS is the failing limit)
@@ -540,12 +543,14 @@ def depict(sp, force_rdkit=False):
     return {mol.map[i]: (x - x0, y - y0) for i, (x, y) in pos.items()}, [mol.map[i] for i in path]
 
 
-def iupac_positions(mol, positions, kept=(), crowded=None):
+def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
     """IUPAC GR-4: move acyclic branches rigidly; do not distort a ring to place a substituent.  kept: four-bond atoms
     carried over from the previous panel, left as they stand when their bonds already form the 60/60/120/120 layout with
     a terminal bond horizontal or vertical (what the four_bond check asks).  crowded: {index: (x, y)} -> how far the
     molecule's letters fall short of the letters check; a labeled chain atom on a ring atom turns away from its branched
-    neighbour (as under TURN_LABELED) when that lowers it."""
+    neighbour (as under TURN_LABELED) when that lowers it.  blocked: {index: (x, y)} -> how far the lanes of the curved
+    arrows' heads into the molecule fall short of HEAD_ROOM; at the same letters, the two branches may then also stand
+    120 degrees apart."""
     import stereochemistry
     pos = dict(positions)
 
@@ -695,22 +700,31 @@ def iupac_positions(mol, positions, kept=(), crowded=None):
                 # a labeled end atom (NH3+) beside a branched group (CO2-): its label would meet the group's labels,
                 # so it turns 30 degrees away (legibility first, GR-4.2.3); a labeled chain atom (an imine NH) too
                 # under TURN_LABELED
-                turned = list(angles)
+                turned, wide = list(angles), None
                 for k, j in enumerate(exo):
                     if mol.labeled(j) and len(mol.adj[j]) in (1, 2) and len(mol.adj[exo[1 - k]]) >= 3:
                         away = 1 if (turned[k] - turned[1 - k]) % 360 < 180 else -1
                         turned[k] = (turned[k] + 30 * away) % 360
+                        wide = list(turned)
+                        wide[1 - k] = (wide[1 - k] - 30 * away) % 360
                         if len(mol.adj[j]) == 1 or TURN_LABELED:
                             angles[k] = turned[k]
                 if turned != angles and crowded is not None:
                     # without TURN_LABELED, the chain atom turns only when the 60-degree fan leaves letters too close
-                    for j, degree in zip(exo, angles):
-                        move(i, j, degree)
-                    fan = crowded(pos)
-                    for j, degree in zip(exo, turned):
-                        move(i, j, degree)
-                    if crowded(pos) < fan - 1e-9:
-                        angles = turned
+                    def scored(option):
+                        for j, degree in zip(exo, option):
+                            move(i, j, degree)
+                        return crowded(pos), blocked(pos) if blocked is not None else 0.0
+                    fan, turn = scored(angles), scored(turned)
+                    chosen = (turn, turned) if turn[0] < fan[0] - 1e-9 else (fan, angles)
+                    if wide is not None and blocked is not None and chosen[0][1] > 1e-9:
+                        # the branched neighbour turns 30 degrees away too (120 degrees apart, as a hand drawing often
+                        # stands) when that clears a curved arrow's head lane the chosen layout leaves crowded, with no
+                        # more letter shortfall
+                        spread_out = scored(wide)
+                        if spread_out[0] <= chosen[0][0] + 1e-9 and spread_out[1] < chosen[0][1] - 1e-9:
+                            chosen = (spread_out, wide)
+                    angles = chosen[1]
             for j, degree in zip(exo, angles):
                 move(i, j, degree)
     # A forced exterior bisector can expose an old folded branch. Reflect whole
@@ -1177,6 +1191,67 @@ class Layout(object):
             else:
                 del self.xy[sid]
 
+    def head_lane_shortfall(self, sid, xy):
+        """How far the lanes of this panel's curved arrows into atoms of species sid laid out at xy fall short of HEAD_ROOM
+        (bonds; squared, summed over heads): the widest lane HEAD_LANE out from the atom within HEAD_BESIDE_DEG of the
+        middle of its widest gap between bonds, clear of the species' other bonds, other letters and the circle a +1 or
+        -1 label takes on any side (settle.CIRCLE_OFF + CIRCLE_HALF beyond its box; the atom's own circle steps aside)."""
+        import settle
+        from check_rules import HEAD_BESIDE_DEG
+        from layout_repair import _ends
+        mol = self.mol[sid]
+        heads = {t['atom'] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows'] for t in _ends(ar['to'])
+                 if t['sid'] == sid and t.get('atom2') is None and t['atom'] in mol.idx}
+        if not heads:
+            return 0.0
+        had, was = sid in self.xy, self.xy.get(sid)
+        self.xy[sid] = xy
+        try:
+            full = self.expanded(sid, xy)
+            boxes = {m: self.label_box(sid, m, full) for m in full if m in mol.idx and mol.labeled(mol.idx[m])}
+        finally:
+            if had:
+                self.xy[sid] = was
+            else:
+                del self.xy[sid]
+        circled = self.spec.get('drawing', {}).get('charge_circles', True)
+        grow = settle.CIRCLE_OFF + settle.CIRCLE_HALF
+
+        def box_gap(p, b, pad):
+            return math.hypot(max(b[0] - pad - p[0], 0, p[0] - b[2] - pad), max(b[1] - pad - p[1], 0, p[1] - b[3] - pad))
+
+        def seg_gap(p, a, b):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy or 1)))
+            return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+        total = 0.0
+        for m in heads:
+            i, o = mol.idx[m], full[m]
+            if not mol.adj[i]:
+                continue
+            start, size = max(gaps([ang(full[mol.map[j]][0] - o[0], full[mol.map[j]][1] - o[1]) for j in mol.adj[i]]),
+                              key=lambda g: g[1]) if len(mol.adj[i]) > 1 else \
+                ((ang(full[mol.map[mol.adj[i][0]]][0] - o[0], full[mol.map[mol.adj[i][0]]][1] - o[1]) + 180) % 360, 0.0)
+            middle = start + size / 2
+            obstacles = []
+            for k in range(mol.n):
+                km = mol.map[k]
+                if km != m and km in boxes:
+                    pad = grow if circled and abs(mol.atoms[k]['charge']) == 1 else 0.0
+                    obstacles.append(lambda p, b=boxes[km], pad=pad: box_gap(p, b, pad))
+            for e in mol.order:
+                if i not in e:
+                    a, b = (full[mol.map[k]] for k in e)
+                    obstacles.append(lambda p, a=a, b=b: seg_gap(p, a, b))
+            room = 0.0
+            for off in range(-HEAD_BESIDE_DEG, HEAD_BESIDE_DEG + 1, 5):
+                u = vec(middle + off)
+                lane = min([9.0] + [f(add(o, (u[0] * s, u[1] * s))) for s in
+                                    [HEAD_LANE[0] + (HEAD_LANE[1] - HEAD_LANE[0]) * n / 7 for n in range(8)] for f in obstacles])
+                room = max(room, lane)
+            total += max(0.0, HEAD_ROOM - room) ** 2
+        return total
+
     def bbox(self, sids):
         xs, ys = [], []
         for sid in sids:
@@ -1274,7 +1349,8 @@ class Layout(object):
                               % (sid, mol.map[free], was, mol.map[anchor], mol.map[anchor]))
         positioned = iupac_positions(mol, {i: xy[mol.map[i]] for i in range(mol.n)},
                                      {mol.idx[m] for m in self.kept_centers.get(sid, ())},
-                                     crowded=lambda pos: self.letter_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}))
+                                     crowded=lambda pos: self.letter_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}),
+                                     blocked=lambda pos: self.head_lane_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}))
         changed = [dist(xy[mol.map[i]], positioned[i]) for i in range(mol.n) if mol.map[i] in sp['xy']
                    and dist(xy[mol.map[i]], positioned[i]) > 1e-4]
         if changed:
