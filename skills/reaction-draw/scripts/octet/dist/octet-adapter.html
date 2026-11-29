@@ -10927,7 +10927,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
     });
     preps.push({ rq, i, cap, sizePx, w, asc, ink: ink2, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k)) });
   }
-  const search = (P, others) => {
+  const search = (P, others, fine = !!opts.repairNumbers) => {
     const { i, w, asc, ink: ink2, si, gaps, maxGap, r0, ownSet, sizePx } = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx])];
     let best = null;
@@ -10937,9 +10937,9 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
       const box = [cx + ink2[0], base + ink2[1], cx + ink2[2], base + ink2[3]];
       return { cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: { fixed: true } };
     }
-    for (let deg2 = 0; deg2 < 360; deg2 += opts.repairNumbers ? 2.5 : 5) {
+    for (let deg2 = 0; deg2 < 360; deg2 += fine ? 2.5 : 5) {
       const ang = gaps.length ? Math.min(...gaps.map((g) => (angDiff(deg2, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
-      for (let r = r0 - (opts.repairNumbers ? 0.4 : 0.25); r <= r0 + (opts.repairNumbers ? 0.9 : 0.6) + 1e-9; r += opts.repairNumbers ? 0.0125 : 0.025) {
+      for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
         const th = deg2 * Math.PI / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
         const adv = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box = [cx + ink2[0], base + ink2[1], cx + ink2[2], base + ink2[3]];
         const rad = ((r - r0) / 0.15) ** 2 * 0.5;
@@ -11009,6 +11009,11 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
       state[j] = sj;
     }
   }
+  if (!opts.repairNumbers) preps.forEach((P, k) => {
+    if (state[k].cost < 100) return;
+    const s = search(P, state.filter((_, j) => j !== k).map((x) => x.box), true);
+    if (s.cost < state[k].cost) state[k] = s;
+  });
   if (dry) return {
     rows: [],
     problems: [],

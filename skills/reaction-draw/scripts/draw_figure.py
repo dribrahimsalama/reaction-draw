@@ -1575,6 +1575,32 @@ HOOK_MAX_LEN = 0.85                        # bond lengths: a longer route is a w
 HOOK_AIM_DEG = 60                          # a hook's head turned further from its atom's center does not point at it
 
 
+def _pinched_hooks(resolved):
+    """The ids of the curved arrows from the pair of an atom drawn without a label into one of its own bonds whose other
+    atom has a label.  The pair's dots stand close to the bare vertex and the label hides a third of the bond, so at the
+    standard length the arrow's two ends come closer than a short hook needs (adapter.ts: 0.42 bond lengths) and the
+    arrow can only loop; retry_short_hooks would grow the bond and draw the hook short after the first drawing."""
+    labels = {a['ref']: a.get('label') for p in resolved['panels'] for a in p['atoms']}
+    ids = []
+    for panel in resolved['panels']:
+        for c in panel['curved']:
+            a, b = c['from'], c['to']
+            if a['kind'] == 'atom' and b['kind'] == 'bond' and a['refs'][0] in b['refs'] and not labels.get(a['refs'][0]) \
+                    and any(labels.get(r) for r in b['refs'] if r != a['refs'][0]):
+                ids.append(c['id'])
+    return ids
+
+
+def _with_hooks(hooks, options):
+    """The adapter options with the short hooks of hooks added: the arrow ids joined, the larger bond ratio."""
+    out = dict(options or {})
+    out['compactArrows'] = sorted(set(out.get('compactArrows') or ()) | set(hooks['compactArrows']))
+    grown = out.get('stretchArrows') or {}
+    out['stretchArrows'] = {'ids': sorted(set(grown.get('ids') or ()) | set(hooks['stretchArrows']['ids'])),
+                            'ratio': max(grown.get('ratio') or 0, hooks['stretchArrows']['ratio'])}
+    return out
+
+
 def _clear_of_arrows(result, ids):
     """No arrows_clear warning, touching arrows or loop names one of the arrows ids."""
     ids = set(ids)
@@ -1699,8 +1725,17 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     t1 = time.time()
     native_backend = draw is None
     _progress('first drawing')
+    # an arrow from a bare vertex's pair into its bond to a label is drawn as a short hook on its bond grown to the
+    # largest of STRETCH_RATIOS from the first drawing on, every later drawing keeping it so
+    pinched = _pinched_hooks(resolved) if native_backend else []
+    early = {'compactArrows': pinched, 'stretchArrows': {'ids': pinched, 'ratio': STRETCH_RATIOS[-1]}} if pinched else {}
     try:
         draw = draw or _backend()
+        if early:
+            notes.append(_hook_note(early))
+            drawn_plain = draw
+            def draw(resolved, dest, options=None, **kw):
+                return drawn_plain(resolved, dest, options=_with_hooks(early, options), **kw)
         draw(resolved, out, png_width=png_width, octet_dir=octet_dir, node_modules=node_modules, browser_cmd=browser_cmd, dpi=dpi)
     except Exception as e:
         _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, stereo_lines)

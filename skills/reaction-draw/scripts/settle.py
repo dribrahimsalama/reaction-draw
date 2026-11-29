@@ -225,8 +225,20 @@ class Panel(object):
             ends = []
             for e in (ar['from'], ar['to']):
                 ends.append([(r['sid'], m) for r in lr._ends(e) for m in (r['atom'], r.get('atom2')) if m is not None])
+            # a pair that makes a new bond to the atom it leaves: the head reaches the atom that receives it (adapter.ts
+            # routeArrows, "to-atom"), not the middle of the gap
+            if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
+                ends[1] = sorted(set(ends[1]) - set(ends[0]))
             self.chords.append(tuple(ends))
         self._item_cache = {}
+        self.blocked = set()        # molecules joined by a curved arrow that every arc meets ink, where they stood last priced alone
+
+    def blocked_now(self):
+        """The molecules at the ends of the curved arrows between two molecules that no arc keeps clear of ink, where
+        the molecules stand."""
+        self.blocked = set()
+        self.score(self.sids, {s: self.geometry(s, [self.lay.xy[s]]) for s in self.sids}, np.zeros((1, len(self.sids)), dtype=int))
+        return set(self.blocked)
 
     def geometry(self, sid, places):
         """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places, as the drawing page draws them
@@ -284,11 +296,21 @@ class Panel(object):
             own = [present.index(sid) for sid in {r[0] for r in ends_from + ends_to}]
             a = pts[:, [refs[r] for r in ends_from]].mean(axis=1)
             b = pts[:, [refs[r] for r in ends_to]].mean(axis=1)
-            e = np.nonzero(~np.isin(sp_atom[bonds[:, 0]], own))[0] if len(bonds) else []
-            j = np.nonzero(~np.isin(sp_atom[lab_atom], own))[0] if n_lab else []
+            if len(own) > 1:
+                # an arrow between two molecules is blocked by their own ink too (the rest of the molecule its head
+                # reaches into, the partner's chain), all but its end atoms' letters and the bonds at its end atoms
+                mine = [refs[r] for r in ends_from + ends_to]
+                e = np.nonzero(~(np.isin(bonds[:, 0], mine) | np.isin(bonds[:, 1], mine)))[0] if len(bonds) else []
+                j = np.nonzero(~np.isin(lab_atom, mine))[0] if n_lab else []
+            else:
+                e = np.nonzero(~np.isin(sp_atom[bonds[:, 0]], own))[0] if len(bonds) else []
+                j = np.nonzero(~np.isin(sp_atom[lab_atom], own))[0] if n_lab else []
             if len(e) or len(j):
-                total += _arc_blocked(a, b, pts[:, bonds[e, 0]] if len(e) else None, pts[:, bonds[e, 1]] if len(e) else None,
-                                      boxes[:, j] if len(j) else None)
+                got = _arc_blocked(a, b, pts[:, bonds[e, 0]] if len(e) else None, pts[:, bonds[e, 1]] if len(e) else None,
+                                   boxes[:, j] if len(j) else None)
+                total += got
+                if R == 1 and len(own) > 1 and got[0] > 0:
+                    self.blocked |= {r[0] for r in ends_from + ends_to}
         if lines:
             la = np.array([l[0] for l in lines]); lb = np.array([l[1] for l in lines])
             p, q = pts[:, la], pts[:, lb]                                  # (R, H, 2)
@@ -970,6 +992,29 @@ def _kick(lay, pid, sids, panel, seats_now, score):
     return best[0]
 
 
+def _orbit(lay, pid, sids, panel, seats_now, score):
+    """When the descent stops with a curved arrow between two molecules that no arc keeps clear of ink: the moving
+    molecule of that reacting pair turned about its partner's end by ORBIT, each followed by the quick search.  The
+    best when it lowers the whole score (taken, and returned), else None with nothing moved."""
+    blocked = panel.blocked_now()
+    here = {s: dict(lay.xy[s]) for s in sids}
+    best = None
+    for fs, fe, ms, me in _pairs(lay, pid, sids):
+        if ms not in blocked or fs not in blocked:
+            continue
+        c = lay.end_point(fs, fe, here[fs])
+        for deg in ORBIT:
+            lay.xy[ms] = _turn(here[ms], c, deg)
+            sc, _ = _descend(lay, pid, sids, panel, seats_now, quick=True)
+            if sc < score - 1e-6 and (best is None or sc < best[0]):
+                best = (sc, {s: dict(lay.xy[s]) for s in sids})
+            lay.xy.update({s: dict(xy) for s, xy in here.items()})
+    if best is None:
+        return None
+    lay.xy.update(best[1])
+    return best[0]
+
+
 def _candidates(lay, pid, sids, panel, seats_now, start, first):
     """The settled layouts of the panel, distinct by _signature, best first after the one settle keeps (first): each
     reacting molecule turned about its partner's end by ORBIT, and mirrored when it has no stereocenter, then settled;
@@ -1076,6 +1121,11 @@ def _settle_panel(lay, p, ctx):
             break
         score, more = _descend(lay, pid, sids, panel, seats_now)
         moved += ['regrouped'] + more
+    # an arrow between two molecules still blocked on every arc: the moving molecule tried on the other sides of its
+    # partner's end
+    if _orbit(lay, pid, sids, panel, seats_now, score) is not None:
+        score, more = _descend(lay, pid, sids, panel, seats_now)
+        moved += ['orbit'] + more
     # the seats cached while regrouping were fitted with other molecules elsewhere: the other candidates search as
     # they would without it
     seat_cache.clear()

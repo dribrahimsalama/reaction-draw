@@ -1130,6 +1130,24 @@ class Layout(object):
         # of an HnX label, or across from stacked H (about 4 pt and a small gap)
         sign = SIGN_ROOM if (kind == 'atom' and abs(a['charge']) == 1 and not specutil._is_monatomic_ion(self.sp[sid], a)
                              and not a.get('radical') and not self.spec.get('drawing', {}).get('charge_circles', True)) else 0.0
+        drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]] if not mol.atoms[j].get('hidden_h')]
+        if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
+                and abs(sum((p[1] - y) / dist(p, (x, y)) for p in drawn)) \
+                > abs(sum((p[0] - x) / dist(p, (x, y)) for p in drawn)) * math.tan(math.radians(70)):
+            # a label written H first (HN) whose drawn bonds point steeply: the drawing page keeps the H before the
+            # symbol unless a bond lies within 45 degrees of it, and then writes it on the first side 45 degrees or more
+            # from every drawn bond, in the order right, above, below (adapter.ts placeFoldedHydrogens), the sign across
+            # from stacked H (render.ts signSpot)
+            def clear(u):
+                return all((p[0] - x) * u[0] + (p[1] - y) * u[1] < math.cos(math.radians(45)) * dist(p, (x, y)) for p in drawn)
+            if not clear((-1, 0)):
+                if clear((1, 0)):
+                    return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
+                hw = max(text_width(a['symbol'], size, self.style['bond_length_pt']),
+                         label_width(plain.replace(a['symbol'], '', 1), size, self.style['bond_length_pt']))
+                if clear((0, -1)):
+                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
+                return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
         if kind == 'atom' and a['symbol'] != 'H' and plain.startswith(a['symbol'] + 'H') and len(nbrs) >= 2:
             # Octet stacks the H of a label (NH) above or below the symbol when its two or more bonds point steeply
             # down or up (render.ts: steeper than 70 degrees from horizontal)

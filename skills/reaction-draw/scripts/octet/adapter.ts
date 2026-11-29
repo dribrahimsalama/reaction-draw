@@ -2019,8 +2019,8 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     sorted.forEach((t, k) => { const next = k + 1 < sorted.length ? sorted[k + 1] : sorted[0] + 360, size = next - t || 360; gaps.push({mid: (t + size / 2) % 360, size}); });
     preps.push({rq, i, cap, sizePx, w, asc, ink, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k))});
   }
-  // the best place for one number, the other numbers' boxes given
-  const search = (P: any, others: Box[]) => {
+  // the best place for one number, the other numbers' boxes given; fine: on the repair grid (2.5 degrees, 0.0125 bonds)
+  const search = (P: any, others: Box[], fine = !!opts.repairNumbers) => {
     const {i, w, asc, ink, si, gaps, maxGap, r0, ownSet, sizePx} = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx] as Box)];
     let best: any = null;
@@ -2030,9 +2030,9 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
       return {cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: {fixed: true}};
     }
-    for (let deg = 0; deg < 360; deg += opts.repairNumbers ? 2.5 : 5) {
+    for (let deg = 0; deg < 360; deg += fine ? 2.5 : 5) {
     const ang = gaps.length ? Math.min(...gaps.map((g: any) => (angDiff(deg, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
-    for (let r = r0 - (opts.repairNumbers ? 0.4 : 0.25); r <= r0 + (opts.repairNumbers ? 0.9 : 0.6) + 1e-9; r += opts.repairNumbers ? 0.0125 : 0.025) {
+    for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
       const th = (deg * Math.PI) / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
       const adv: Box = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
       const rad = ((r - r0) / 0.15) ** 2 * 0.5;
@@ -2093,6 +2093,12 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     const sk = search(preps[k], rest), sj = search(preps[j], [...rest, sk.box]), sk2 = search(preps[k], [...rest, sj.box]);
     if (sk2.cost + sj.cost < state[k].cost + state[j].cost - 1) { state[k] = sk2; state[j] = sj; }
   }
+  // a number whose best place on the coarse grid breaks a rule searches the repair grid too, the others placed
+  if (!opts.repairNumbers) preps.forEach((P, k) => {
+    if (state[k].cost < 100) return;
+    const s = search(P, state.filter((_, j) => j !== k).map((x) => x.box), true);
+    if (s.cost < state[k].cost) state[k] = s;
+  });
   // seats for the arrow router: only places that keep every rule (a number without one must not bend arrows into loops)
   if (dry) return {rows: [], problems: [], seats: state.filter((s) => s.cost < 100).map((s) => s.box as Box), ms: now() - t0,
     stuck: preps.filter((_, k) => state[k].cost >= 100).map((P) => P.i as number), costs: state.map((s) => s.cost as number)};
