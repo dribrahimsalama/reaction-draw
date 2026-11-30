@@ -1252,6 +1252,75 @@ class Layout(object):
             total += max(0.0, HEAD_ROOM - room) ** 2
         return total
 
+    def inner_arrows(self, sid):
+        """[(tail maps, head map)] of this panel's curved arrows from an atom or a bond of species sid to an atom of it."""
+        mol = self.mol[sid]
+        out = []
+        for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']:
+            t, e = ar['from'], ar['to']      # the head's atom (a forming bond lists both its atoms as members)
+            if not t.get('members') and t.get('sid') == sid and e.get('sid') == sid and e.get('atom2') is None \
+                    and e.get('atom') in mol.idx and t.get('atom') in mol.idx and t.get('atom2') in (None, *mol.idx):
+                out.append(([m for m in (t['atom'], t.get('atom2')) if m is not None], e['atom']))
+        return out
+
+    def head_way_crossings(self, sid, xy, arrows=None):
+        """How many bonds of species sid laid out at xy cross the straight way from the tail to the head of its curved
+        arrows inside it (inner_arrows; bonds at either end not counted): each makes the arrow run around it."""
+        mol = self.mol[sid]
+
+        def side(p, q, r):
+            return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        count = 0
+        for tail, head in self.inner_arrows(sid) if arrows is None else arrows:
+            a = xy[tail[0]] if len(tail) == 1 else ((xy[tail[0]][0] + xy[tail[1]][0]) / 2, (xy[tail[0]][1] + xy[tail[1]][1]) / 2)
+            b = xy[head]
+            for e in mol.order:
+                if {mol.map[k] for k in e} & (set(tail) | {head}):
+                    continue
+                c, d = (xy[mol.map[k]] for k in e)
+                if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0:
+                    count += 1
+        return count
+
+    def head_facing(self, sid, xy):
+        """A curved arrow inside species sid from an atom (or bond) to an end atom (the H a base takes) whose straight
+        way crosses a bond of the molecule (head_way_crossings): the head stands on the far side of its own atom's
+        bond, and the arrow must run round it, where the head's neighbours crowd it.  The acyclic branch that holds
+        both ends is turned over at its root bond, so that the tail and the head trade sides (the upper one comes
+        below), when that lowers the molecule's letter shortfall with no narrower head lanes; the best such branch is
+        kept.  The reflection keeps E/Z (a single bond on its axis) and the wedges are chosen afterwards; branches with
+        hand-placed atoms or ring atoms stay."""
+        mol = self.mol[sid]
+        hand = {mol.idx[m] for m in self.sp[sid]['xy'] if m in mol.idx}
+        blocked = [(tail, head) for tail, head in self.inner_arrows(sid) if len(mol.adj[mol.idx[head]]) == 1
+                   and self.head_way_crossings(sid, xy, [(tail, head)])]
+        if not blocked:
+            return xy
+        now, best = (self.letter_shortfall(sid, xy), self.head_lane_shortfall(sid, xy)), None
+        for tail, head in blocked:
+            ends = {mol.idx[m] for m in tail} | {mol.idx[head]}
+            for c in range(mol.n):
+                for r in mol.adj[c]:
+                    side = mol.subtree(c, r)
+                    if r in side or not ends <= set(side) or hand.intersection(side) \
+                            or any(mol.in_ring[k] for k in side) or mol.order[frozenset((r, c))] != 1:
+                        continue
+                    p, q = xy[mol.map[r]], xy[mol.map[c]]
+                    length = dist(p, q)
+                    ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+                    turned = dict(xy)
+                    for k in side:
+                        x, y = xy[mol.map[k]][0] - p[0], xy[mol.map[k]][1] - p[1]
+                        projection = x * ux + y * uy
+                        turned[mol.map[k]] = (p[0] + 2 * projection * ux - x, p[1] + 2 * projection * uy - y)
+                    score = (self.letter_shortfall(sid, turned), self.head_lane_shortfall(sid, turned))
+                    if score[0] < now[0] - 1e-9 and score[1] <= now[1] + 1e-9 and (best is None or score < best[0]):
+                        best = (score, turned)
+        if best is None:
+            return xy
+        self.notes.append('%s: the branch holding both ends of a curved arrow turned over (tail and head trade sides)' % sid)
+        return best[1]
+
     def bbox(self, sids):
         xs, ys = [], []
         for sid in sids:
@@ -1356,6 +1425,7 @@ class Layout(object):
         if changed:
             self.notes.append('%s: IUPAC geometry adjusted %d hand coordinates (at most %.3f bonds)' % (sid, len(changed), max(changed)))
         xy = {mol.map[i]: p for i, p in positioned.items()}
+        xy = self.head_facing(sid, xy)
         if sp['xy']:
             # hand coordinates keep their shape, but not on top of what the panel already holds (the molecule placed
             # first can move when its own hand coordinates are made regular)
