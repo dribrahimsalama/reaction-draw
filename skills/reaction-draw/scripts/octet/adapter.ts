@@ -752,9 +752,14 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
       // A count written with the H (the 2 of H2N, H2O) is no atom, but a pair beside it stands near the H: it blocks
       // its seats first.  When that leaves no clear seat (the pair would go left of the H, where it reads as the H's),
       // the seats are weighed again with the count left out.
-      let angle = 90, digit = false;
+      // A reacting pair seats again with the count left out also when the count leaves it more than 45 degrees off what
+      // it attacks: an open axial seat nearer the target (below the O of H2O) is taken.  settle.py lays the molecules out
+      // for that seat (_pairs_short), and check_rules.py lone_pair_geometry reads no count.  Within 45 degrees the seat
+      // stays, and with it the arrow's route.
+      const reacting = pairIndex === 0 && target;
+      let angle = 90, digit = false, firstClear = -Infinity;
       for (const countBlocks of [true, false]) {
-      let best = Infinity, bestClear = -Infinity, axialClear = false;
+      let best = Infinity, bestClear = -Infinity, axialClear = false, pick = 90, pickOpen = false;
       for (const deg of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
         if (deg % 90 && axialClear) continue;
         mol.atoms[i].angles = {...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg};
@@ -809,9 +814,11 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h: number) => angDiff(deg, h) < 70) ? 100 : 0;
         const score = Math.max(0, 1 - clear) * 1000 + Math.max(0, 35 - sep) * 30 + (deg % 90 ? 180 : 0) + (away ? 1000 : 0) + hooked
           + (pairIndex === 0 && target ? angDiff(deg, want) : -sep * 0.2);
-        if (score < best) { best = score; angle = deg; bestClear = clear; }
+        if (score < best) { best = score; pick = deg; bestClear = clear; pickOpen = !(deg % 90) && clear >= 1 && sep >= 35 && !away && !hooked; }
       }
-      if (bestClear >= 1 || !digit) break;
+      if (countBlocks) { angle = pick; firstClear = bestClear; }
+      else if (firstClear < 1 || (pickOpen && angDiff(angle, want) > 45 && angDiff(pick, want) < angDiff(angle, want))) angle = pick;
+      if (!digit || (firstClear >= 1 && !reacting)) break;
       }
       used.push(angle);
     }

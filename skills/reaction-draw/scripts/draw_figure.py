@@ -1067,7 +1067,7 @@ def _room_options(fig, crowd, done):
                     seen.add(y)
                     stack.append(y)
         return seen
-    def path_singles(a, b, seen):
+    def path_singles(a, b, seen, gap=ROOM_PT):
         out = []
         prev, queue = {a: None}, [a]
         while queue:
@@ -1089,18 +1089,26 @@ def _room_options(fig, crowd, done):
             if v in su:                                 # a ring bond keeps its length
                 continue
             whole = {r for r in fig.atoms if r.rsplit(':', 1)[0] == u.rsplit(':', 1)[0]}
+            line = visible.get(frozenset((u, v))) if fig.labeled(u) and fig.labeled(v) else None
             for moving, anchor, atoms in ((u, v, su), (v, u, whole - su)):
                 (x0, y0), (x1, y1) = fig.xy(anchor), fig.xy(moving)
                 length = math.hypot(x1 - x0, y1 - y0) or 1.0
                 for ratio in ROOM_RATIOS:
                     grow = ratio * fig.bond_pt - length
+                    # beyond the checks' STRETCH_MAX, which the length checks warn of unless it is a two-label bond
+                    # whose line still shows no more than LINE_SHOW, only for a pair whose ink collides (counted ROOM_PT
+                    # or more short); a slightly crowded pair keeps the bond within the checks
+                    if ratio > check_rules.STRETCH_MAX + 1e-9 and gap > 0 and (
+                            line is None or line + grow > check_rules.LINE_SHOW * fig.bond_pt):
+                        continue
                     if grow > 0.02 * fig.bond_pt:
                         d = ((x1 - x0) / length * grow, (y1 - y0) / length * grow)
                         out.append(((u, v, moving, ratio), {r: d for r in atoms}, grow))
         return out
+    visible = {frozenset((r['a'], r['b'])): r['visible'] for r in fig.report.get('bonds') or [] if r.get('visible') is not None}
     singles, seen = [], set(done)
-    for _, a, b in crowd[:ROOM_PAIRS]:
-        singles += path_singles(a, b, seen)
+    for g, a, b in crowd[:ROOM_PAIRS]:
+        singles += path_singles(a, b, seen, g)
 
     def shortfall(choice):
         """(summed shortfall, pairs brought closer) of the choice's growths applied together."""
