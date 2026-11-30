@@ -37,6 +37,10 @@ TEXT_APART = 0.8            # white space kept between two names of different mo
                             # that each reads as its own molecule's (check_rules.TEXT_APART_BONDS is the failing limit)
 FORM_FOLD = 2.5             # a bond formed inside one molecule whose atoms stand farther apart (bond lengths) is folded
 FORM_NEAR = 2.0             # to bring them this near (fold_forming)
+REGULAR_SPARE = 0.1         # bonds: white kept beyond SPECIES_GAP, and ...
+LINE_CLEAR = 0.5            # ... between a letter and a dotted line, when a chain is redrawn at 120 degrees after settle
+                            # (Layout.fit_intra_hbonds)
+RESETTLE_MOVE = 1.0         # bonds: the most another molecule may move when the panel then settles again (Layout._run)
 CAP = 0.716                 # cap height of Arial per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
 SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
@@ -139,6 +143,13 @@ def rigid_fit(old, new):
         if best is None or err < best[0] - 1e-6:
             best = (err, go)
     return best[1]
+
+
+def _seg_dist(p, a, b):
+    """Distance from point p to segment a-b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy or 1.0)))
+    return dist(p, (a[0] + t * dx, a[1] + t * dy))
 
 
 def _box_gap(a, b):
@@ -484,13 +495,14 @@ def _stereo_drawn(mol, pos):
     return _cip_double_bonds(m)
 
 
-def depict(sp, force_rdkit=False):
-    """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps)."""
+def depict(sp, force_rdkit=False, chain=False):
+    """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps).  chain:
+    an open chain drawn as a zigzag even with a hydrogen bond inside it (Layout.fit_intra_hbonds)."""
     mol = Mol(sp)
     if mol.n == 1:
         return {mol.map[0]: (0.0, 0.0)}, [mol.map[0]]
     intra = [(mol.idx[a], mol.idx[b]) for a, b in sp.get('intra_hbonds') or [] if a in mol.idx and b in mol.idx]
-    if not mol.ring_bonds and not intra:
+    if not mol.ring_bonds and (not intra or chain):
         want = _stereo_wanted(mol)
         best = None
         for phase in (1, -1):
@@ -958,6 +970,72 @@ def straighten(mol, pos, key=None):
 _ORIENT_CHOICE = collections.OrderedDict()     # input -> the ways the search chose (Layout.run)
 
 
+def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=()):
+    """Layout.fold_chain on the coordinates xy ({map: (x, y)}) of molecule mol; hand: maps that do not move; stiff:
+    atom indices nothing pivots at."""
+    acc = path[-1]
+    def reflect(xy, idxs, p, q):
+        (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
+        ux, uy = qx - px, qy - py
+        n2 = ux * ux + uy * uy or 1.0
+        out = dict(xy)
+        for k in idxs:
+            x, y = xy[mol.map[k]]
+            t = ((x - px) * ux + (y - py) * uy) / n2
+            out[mol.map[k]] = (2 * (px + t * ux) - x, 2 * (py + t * uy) - y)
+        return out
+    def turn(xy, idxs, r, deg):
+        c = xy[mol.map[r]]
+        out = dict(xy)
+        moved = transform({mol.map[k]: (xy[mol.map[k]][0] - c[0], xy[mol.map[k]][1] - c[1]) for k in idxs}, deg)
+        out.update({m: (c[0] + x, c[1] + y) for m, (x, y) in moved.items()})
+        return out
+    def fixed(e):
+        return e in mol.ring_bonds or rigid_double and mol.order.get(e, 1) >= 2
+    def changes(xy, k):
+        r, toward, back = path[k], path[k - 1], path[k + 1]
+        if r in stiff:
+            return []
+        beyond = [i for i in mol.subtree(r, back) if i != r]
+        if acc in beyond or fixed(frozenset((r, back))):
+            return []
+        branch = mol.subtree(toward, r)
+        cands = [reflect(xy, beyond, r, back)]
+        if acc not in branch and not fixed(frozenset((r, toward))):
+            cands += [reflect(xy, branch, r, back), turn(xy, branch, r, 120), turn(xy, branch, r, -120)]
+        return cands
+    xy = dict(xy)
+    best = score(xy)
+    start = best
+    level, seen = [xy], set()
+    for _ in range(depth):
+        nxt = []
+        for here in level:
+            for k in range(1, len(path) - 1):
+                for cand in changes(here, k):
+                    key = tuple(sorted((m, round(q[0], 3), round(q[1], 3)) for m, q in cand.items()))
+                    if key in seen or any(dist(cand[m], here[m]) > 1e-6 for m in hand):
+                        continue
+                    seen.add(key)
+                    nxt.append(cand)
+                    s_ = score(cand)
+                    if s_ < best - 1e-6:
+                        best, xy = s_, cand
+        level = nxt
+    for _ in range(4):
+        improved = False
+        for k in range(1, len(path) - 1):
+            for cand in changes(xy, k):
+                if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
+                    continue
+                s_ = score(cand)
+                if s_ < best - 1e-6:
+                    best, xy, improved = s_, cand, True
+        if not improved:
+            break
+    return xy if best < start - 1e-6 else None
+
+
 def _spec_key(spec):
     """The input as the search reads it: its panels and molecules (hand coordinates and all), and the layout settings
     the drawing's retries change are left out on purpose (they keep the chosen ways)."""
@@ -1059,9 +1137,9 @@ class Layout(object):
                 boxes += b
         return pts, boxes + self.hbond_line_boxes(pid, skip)
 
-    def shortfall(self, sid, xy, other, pads=False, skip=()):
-        """Sum of squares of how much species sid at xy falls short of SPECIES_GAP from the ink other (panel_ink)."""
-        g = SPECIES_GAP
+    def shortfall(self, sid, xy, other, pads=False, skip=(), gap=SPECIES_GAP):
+        """Sum of squares of how much species sid at xy falls short of gap (SPECIES_GAP) from the ink other (panel_ink)."""
+        g = gap
         pts, boxes = self.ink(sid, xy, pads, skip)
         if not pts and not boxes:        # a lone atom that is a hydrogen bond's end: nothing left to keep apart
             return 0.0
@@ -1395,6 +1473,75 @@ class Layout(object):
         return (min(xs), min(ys), max(xs), max(ys)) if xs else (0.0, 0.0, 0.0, 0.0)
 
     # ---- placement
+    def hbond_crossings(self, pid):
+        """How many (dotted line, bond) pairs of the panel cross, the bond not sharing an atom with the line."""
+        panel = self.panels[self.pidx[pid]]
+        segs = []
+        for key in panel['species']:
+            sid = '%s.%s' % (pid, key)
+            if sid in self.xy:
+                mol = self.mol[sid]
+                segs += [((sid, mol.map[i]), (sid, mol.map[j])) for i, j in map(tuple, mol.order)]
+        def side(o, a, b):
+            return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        out = 0
+        for a, b in panel['hbonds']:
+            ea, eb = (a['sid'], a['atom']), (b['sid'], b['atom'])
+            if a['sid'] not in self.xy or b['sid'] not in self.xy:
+                continue
+            p, q = self.xy[a['sid']][a['atom']], self.xy[b['sid']][b['atom']]
+            for u, v in segs:
+                if {u, v} & {ea, eb}:
+                    continue
+                r, t = self.xy[u[0]][u[1]], self.xy[v[0]][v[1]]
+                out += side(p, q, r) * side(p, q, t) < 0 and side(r, t, p) * side(r, t, q) < 0
+        return out
+
+    @staticmethod
+    def _bridge_dirs(mol, xy, at, other):
+        p = xy[mol.map[at]]
+        return [ang(xy[mol.map[k]][0] - p[0], xy[mol.map[k]][1] - p[1]) for k in mol.adj[at] if k != other]
+
+    def _bridge_dev(self, mol, xy, anchor, free, seat):
+        """The largest deviation from 120 degrees of the bond angles at a bridge's anchor and free atom (a chain atom
+        with two or three bonds, not on a ring and not linear) with the free atom at the seat (degrees) from the anchor
+        and its branch moved with it."""
+        worst = 0.0
+        for at, other, d in ((free, anchor, (seat + 180) % 360), (anchor, free, seat)):
+            if mol.in_ring[at] or len(mol.adj[at]) not in (2, 3) or mol.is_linear(at):
+                continue
+            ds = sorted(self._bridge_dirs(mol, xy, at, other) + [d])
+            spans = [(ds[(k + 1) % len(ds)] - ds[k]) % 360 for k in range(len(ds))]
+            if len(ds) == 2:
+                spans = [min(spans)]
+            worst = max([worst] + [abs(s - 120) for s in spans])
+        return worst
+
+    def _bridge_seats(self, mol, xy, anchor, free):
+        """Seats (directions from the anchor) where the free atom's bonds, or the anchor's, take standard angles."""
+        seats = []
+        for at, flip in ((free, 180), (anchor, 0)):
+            ds = self._bridge_dirs(mol, xy, at, anchor if at == free else free)
+            if len(ds) == 1:
+                turns = (180,) if mol.is_linear(at) else (120, -120)
+                seats += [(ds[0] + t + flip) % 360 for t in turns]
+            elif len(ds) >= 2:
+                start, size = max(gaps(ds), key=lambda g: g[1])
+                seats.append((start + size / 2 + flip) % 360)
+        return seats
+
+    def _bridge_clear(self, mol, xy, anchor, free, branch, seat):
+        """The branch moved to the seat stands no nearer to the rest of the molecule than it does now (and at least
+        0.75 bonds, bonded atoms aside)."""
+        o, e = xy[mol.map[anchor]], xy[mol.map[free]]
+        t = add(o, vec(seat))
+        shift = (t[0] - e[0], t[1] - e[1])
+        rest = [i for i in range(mol.n) if i not in branch]
+        def least(s):
+            return min([dist(add(xy[mol.map[i]], s), xy[mol.map[j]]) for i in branch for j in rest
+                        if j not in mol.adj[i]] or [9.0])
+        return least(shift) >= min(0.75, least((0.0, 0.0))) - 1e-9
+
     def place(self, sid, xy):
         sp = self.sp[sid]
         if sp.get('geometry'):
@@ -1425,11 +1572,31 @@ class Layout(object):
                 continue
             origin, end = xy[mol.map[anchor]], xy[mol.map[free]]
             length = dist(origin, end)
-            if length < 1e-8 or abs(length - 1) <= 1e-4:
+            if length < 1e-8:
                 continue
-            shift = ((end[0] - origin[0]) * (1 / length - 1), (end[1] - origin[1]) * (1 / length - 1))
-            for i in branch:
-                xy[mol.map[i]] = add(xy[mol.map[i]], shift)
+            # a branch holding a ring keeps its way round, and the bridge takes the seat that leaves the bond angles at
+            # its two atoms nearest 120 degrees (the larger deviation of the two), when that is nearer than where it
+            # stands (a hand-placed phosphate on a depicted ring's CH2-O arm); a smaller hand-placed side without a
+            # ring steps to it, so that the depicted part keeps its place, else the branch does
+            here = ang(end[0] - origin[0], end[1] - origin[1])
+            best = (self._bridge_dev(mol, xy, anchor, free, here), 0, here)
+            if any(frozenset((i, j)) in mol.ring_bonds for i in branch for j in mol.adj[i]):
+                for k, seat in enumerate(self._bridge_seats(mol, xy, anchor, free)):
+                    cand = (self._bridge_dev(mol, xy, anchor, free, seat), k + 1, seat)
+                    if cand[0] < best[0] - 1.0 and self._bridge_clear(mol, xy, anchor, free, branch, seat):
+                        best = min(best, cand)
+            if best[1] == 0 and abs(length - 1) <= 1e-4:
+                continue
+            target = add(origin, vec(best[2]))
+            shift = (target[0] - end[0], target[1] - end[1])
+            hand_side = mol.subtree(anchor, free)
+            if best[1] and len(hand_side) < len(branch) and not any(
+                    frozenset((i, j)) in mol.ring_bonds for i in hand_side for j in mol.adj[i]):
+                for i in hand_side:
+                    xy[mol.map[i]] = add(xy[mol.map[i]], (-shift[0], -shift[1]))
+            else:
+                for i in branch:
+                    xy[mol.map[i]] = add(xy[mol.map[i]], shift)
         # Hand coordinates that hold two bonded atoms far from one bond apart (a misplaced atom, not a ring closure, a
         # transition state or a bond to a metal; a guanidinium N given 1.73 bonds from its C, 30 degrees from the other
         # N): the atom on the smaller side comes back to one bond.  At an atom with three neighbors the largest branch
@@ -2511,16 +2678,37 @@ class Layout(object):
         seat_satellites(self)
         from settle import settle      # one score for every panel decides the last places
         settle(self)
+        was, notes = {s: dict(xy) for s, xy in self.xy.items()}, list(self.notes)
+        crossings = {p['id']: self.hbond_crossings(p['id']) for p in self.panels}
+        if self.fit_intra_hbonds(regularize=True):
+            # the redrawn chain's panel settled again round it, kept when that panel's estimate does not grow, no more
+            # dotted lines cross bonds and no other molecule moves more than RESETTLE_MOVE (else the panel stands as
+            # first settled); the orientation search (run) compares the layouts as first settled
+            est = dict(self.panel_est)
+            settle(self)
+            for p in self.panels:
+                pid = p['id']
+                moved = max([dist(self.xy[s][m], was[s][m]) for s in was if self.sp[s]['panel'] == pid
+                             and not any(n.startswith(s + ': drawn at 120') for n in self.notes) for m in was[s]] or [0.0])
+                if self.panel_est.get(pid, 0.0) > est.get(pid, 0.0) + 1e-6 or self.hbond_crossings(pid) > crossings[pid] \
+                        or moved > RESETTLE_MOVE:
+                    self.xy.update({s: was[s] for s in was if self.sp[s]['panel'] == pid})
+                    self.notes = [n for n in self.notes if n in notes or not (n.startswith(pid + '.') or n.startswith('panel %s:' % pid))]
+            self.panel_est = est
         return self.arrange()
 
-    def fit_intra_hbonds(self):
+    def fit_intra_hbonds(self, regularize=False):
         """A hydrogen bond inside one species (a residue's backbone N-H to an oxyanion of the same chain): on the path
         between the H and its acceptor, reflect the part beyond each atom about the bond toward the acceptor, or turn the
         branch holding the H by 120 degrees, keeping the change that brings the H to the dotted-bond span the IUPAC
-        spacing asks for without crowding other atoms.  Hand-placed atoms do not move."""
+        spacing asks for without crowding other atoms.  Hand-placed atoms do not move.  regularize (after settle): an
+        open chain drawn with the bond closed as a ring (depict) has that ring's angles, not 120 degrees; its zigzag,
+        laid over where it stands and folded (fold_path) to keep the span, clear of the rest of the panel (SPECIES_GAP)
+        and nearest those places, takes its place (True returned when one did)."""
         bpt = self.style['bond_length_pt']
         height = CAP * self.style['font_size_pt'] / bpt
         margin = self.style['label_margin_pt'] / bpt
+        regular, changed = set(), False
         for panel in self.panels:
             for a, b in panel['hbonds']:
                 if a['sid'] != b['sid']:
@@ -2573,10 +2761,61 @@ class Layout(object):
                     crowd += 10 * sum(crossed(ends[0], ends[1], xy[mol.map[i]], xy[mol.map[j]])
                                       for i, j in map(tuple, mol.order) if not {mol.map[i], mol.map[j]} & {a['atom'], b['atom']})
                     return max(0.0, d - w) + 5 * max(0.0, w - d) + crowd
+                if regularize:
+                    if mol.ring_bonds or hand or sid in regular:
+                        continue
+                    regular.add(sid)
+                    was = self.xy[sid]
+                    zig, _ = depict(self.sp[sid], chain=True)
+                    go = rigid_fit(zig, was)
+                    zig = {m: go(q) for m, q in zig.items()}
+                    near = lambda xy: math.sqrt(sum(dist(xy[m], was[m]) ** 2 for m in was) / len(was))
+                    own, ends = self.hbond_ends(sid)
+                    ink = self.panel_ink(panel['id'], skip=sid, pads=True, ends=ends)
+                    short = lambda xy: 20 * self.shortfall(sid, xy, ink, True, own, gap=SPECIES_GAP + REGULAR_SPARE)
+                    # its hydrogen bonds to other molecules: their dotted lines cross none of its bonds and pass clear
+                    # of its letters
+                    outer = [(x['atom'], self.xy[y['sid']][y['atom']]) for pair in panel['hbonds'] for x, y in (pair, pair[::-1])
+                             if x['sid'] == sid and y['sid'] != sid]
+                    # and the straight chords of the panel's curved arrows that end on it cross none of its bonds and
+                    # pass clear of its other atoms
+                    from layout_repair import _chords
+                    chords = [ch for ch in _chords(self, panel['id']) if any(r.rsplit(':', 1)[0] == sid for r in ch[0] + ch[1])]
+                    def at(xy, ref):
+                        s_, m_ = ref.rsplit(':', 1)
+                        return xy[int(m_)] if s_ == sid else self.xy[s_][int(m_)]
+                    def problems(xy):
+                        out = short(xy) + 20 * self.letter_shortfall(sid, xy)
+                        segs = [(m, xy[m], q) for m, q in outer]
+                        for ch in chords:
+                            ps = [[at(xy, r) for r in end] for end in ch]
+                            ends = {int(r.rsplit(':', 1)[1]) for r in ch[0] + ch[1] if r.rsplit(':', 1)[0] == sid}
+                            segs.append((ends, tuple(sum(c) / len(c) for c in zip(*ps[0])), tuple(sum(c) / len(c) for c in zip(*ps[1]))))
+                        for ends, p, q in segs:
+                            ends = ends if isinstance(ends, set) else {ends}
+                            for i, j in map(tuple, mol.order):
+                                if not ends & {mol.map[i], mol.map[j]}:
+                                    out += 10 * crossed(p, q, xy[mol.map[i]], xy[mol.map[j]])
+                            for i in range(mol.n):
+                                if mol.labeled(i) and mol.map[i] not in ends:
+                                    out += 20 * max(0.0, LINE_CLEAR - _seg_dist(xy[mol.map[i]], p, q))
+                        return out
+                    stiff = {i for i in range(mol.n) if len(mol.adj[i]) > 3}
+                    new = fold_path(mol, zig, (), path, lambda xy: score(xy) + near(xy) + problems(xy), depth=3, stiff=stiff) or zig
+                    # kept when its own letters stand no closer and its dotted line crosses none of its bonds (settle
+                    # then moves the other molecules round it)
+                    if self.letter_shortfall(sid, new) <= self.letter_shortfall(sid, was) + 1e-9 and not any(
+                            crossed(new[a['atom']], new[b['atom']], new[mol.map[i]], new[mol.map[j]])
+                            for i, j in map(tuple, mol.order) if not {mol.map[i], mol.map[j]} & {a['atom'], b['atom']}):
+                        self.xy[sid] = new
+                        changed = True
+                        self.notes.append('%s: drawn at 120-degree angles along its hydrogen bond %d-%d' % (sid, a['atom'], b['atom']))
+                    continue
                 xy = self.fold_chain(sid, path, score, depth=3)
                 if xy is not None:
                     self.xy[sid] = xy
                     self.notes.append('%s: turned toward its hydrogen bond %d-%d' % (sid, a['atom'], b['atom']))
+        return changed
 
     def fold_chain(self, sid, path, score, rigid_double=False, depth=0):
         """Fold species sid along path (atom indices from the end that moves to the other end): reflect the part beyond
@@ -2584,67 +2823,7 @@ class Layout(object):
         change that lowers score(xy); the folded coordinates, or None when nothing lowered it.  Ring bonds stay; with
         rigid_double, no change pivots at a double bond either (its E/Z stays).  Hand-placed atoms do not move.  depth:
         first every sequence of up to that many changes is scored (a fold whose single changes each score worse)."""
-        mol = self.mol[sid]
-        hand = set(self.sp[sid]['xy'])
-        acc = path[-1]
-        def reflect(xy, idxs, p, q):
-            (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
-            ux, uy = qx - px, qy - py
-            n2 = ux * ux + uy * uy or 1.0
-            out = dict(xy)
-            for k in idxs:
-                x, y = xy[mol.map[k]]
-                t = ((x - px) * ux + (y - py) * uy) / n2
-                out[mol.map[k]] = (2 * (px + t * ux) - x, 2 * (py + t * uy) - y)
-            return out
-        def turn(xy, idxs, r, deg):
-            c = xy[mol.map[r]]
-            out = dict(xy)
-            moved = transform({mol.map[k]: (xy[mol.map[k]][0] - c[0], xy[mol.map[k]][1] - c[1]) for k in idxs}, deg)
-            out.update({m: (c[0] + x, c[1] + y) for m, (x, y) in moved.items()})
-            return out
-        def fixed(e):
-            return e in mol.ring_bonds or rigid_double and mol.order.get(e, 1) >= 2
-        def changes(xy, k):
-            r, toward, back = path[k], path[k - 1], path[k + 1]
-            beyond = [i for i in mol.subtree(r, back) if i != r]
-            if acc in beyond or fixed(frozenset((r, back))):
-                return []
-            branch = mol.subtree(toward, r)
-            cands = [reflect(xy, beyond, r, back)]
-            if acc not in branch and not fixed(frozenset((r, toward))):
-                cands += [reflect(xy, branch, r, back), turn(xy, branch, r, 120), turn(xy, branch, r, -120)]
-            return cands
-        xy = dict(self.xy[sid])
-        best = score(xy)
-        start = best
-        level, seen = [xy], set()
-        for _ in range(depth):
-            nxt = []
-            for here in level:
-                for k in range(1, len(path) - 1):
-                    for cand in changes(here, k):
-                        key = tuple(sorted((m, round(q[0], 3), round(q[1], 3)) for m, q in cand.items()))
-                        if key in seen or any(dist(cand[m], here[m]) > 1e-6 for m in hand):
-                            continue
-                        seen.add(key)
-                        nxt.append(cand)
-                        s_ = score(cand)
-                        if s_ < best - 1e-6:
-                            best, xy = s_, cand
-            level = nxt
-        for _ in range(4):
-            improved = False
-            for k in range(1, len(path) - 1):
-                for cand in changes(xy, k):
-                    if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
-                        continue
-                    s_ = score(cand)
-                    if s_ < best - 1e-6:
-                        best, xy, improved = s_, cand, True
-            if not improved:
-                break
-        return xy if best < start - 1e-6 else None
+        return fold_path(self.mol[sid], self.xy[sid], set(self.sp[sid]['xy']), path, score, rigid_double, depth)
 
     def fold_forming(self, sid):
         """A bond a curved arrow forms inside one molecule (a [3,3] shift, a ring closure) whose two atoms stand more than

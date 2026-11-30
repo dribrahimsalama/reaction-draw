@@ -1047,15 +1047,35 @@ def _kick(lay, pid, sids, panel, seats_now, score):
     return best[0]
 
 
+def _chord_crosses(lay, fs, fe, ms, me):
+    """Whether the straight line between the two ends of a reacting pair crosses a bond of either molecule that does
+    not hold an end atom."""
+    a, b = lay.end_point(fs, fe, lay.xy[fs]), lay.end_point(ms, me, lay.xy[ms])
+    ends = {(fs, m) for m in fe if m is not None} | {(ms, m) for m in me if m is not None}
+    def side(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    for sid in (fs, ms):
+        mol, xy = lay.mol[sid], lay.xy[sid]
+        for i, j in map(tuple, mol.order):
+            u, v = mol.map[i], mol.map[j]
+            if (sid, u) in ends or (sid, v) in ends:
+                continue
+            p, q = xy[u], xy[v]
+            if side(a, b, p) * side(a, b, q) < 0 and side(p, q, a) * side(p, q, b) < 0:
+                return True
+    return False
+
+
 def _orbit(lay, pid, sids, panel, seats_now, score):
-    """When the descent stops with a curved arrow between two molecules that no arc keeps clear of ink: the moving
+    """When the descent stops with a curved arrow between two molecules that no arc keeps clear of ink, or whose
+    straight chord crosses a bond of the two (_chord_crosses; its arc goes the long way round): the moving
     molecule of that reacting pair turned about its partner's end by ORBIT, each followed by the quick search.  The
     best when it lowers the whole score (taken, and returned), else None with nothing moved."""
     blocked = panel.blocked_now()
     here = {s: dict(lay.xy[s]) for s in sids}
     best = None
     for fs, fe, ms, me in _pairs(lay, pid, sids):
-        if ms not in blocked or fs not in blocked:
+        if (ms not in blocked or fs not in blocked) and not _chord_crosses(lay, fs, fe, ms, me):
             continue
         c = lay.end_point(fs, fe, here[fs])
         for deg in ORBIT:
