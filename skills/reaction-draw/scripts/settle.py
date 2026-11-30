@@ -56,6 +56,9 @@ SEATS_TRIED = 3             # seats a hydrogen-bonded molecule starts from for o
 ORBIT = range(60, 360, 60)  # turns (degrees) of a reacting molecule about its partner's end tried for other candidates
 CIRCLE_HALF = 0.26          # half the size (bonds) of a charge circle (7.4 pt across)
 CIRCLE_OFF = 0.3            # the circle's middle this far (bonds) outside the label box
+ORIENT_W = 4.0          # score of a molecule drawn mirrored against the same molecule in the nearest earlier panel,
+                        # or turned half round (a smaller turn in proportion): far under a crossing (100) or a bond
+                        # short of white (GAP), so it only chooses among places that are otherwise about as good
 SEAT_BOND_DEG = 35.0        # a seat this near (degrees) the direction of one of the atom's bonds is taken by the bond
 CORRIDOR_DEG = 75.0         # ... and this near the direction of a curved arrow's other end, by the arrow (adapter.ts)
 SEAT_LEAST_DEG = 26.0       # with no open seat, the drawing still keeps a circle this far from the atom's bonds
@@ -230,6 +233,23 @@ class Panel(object):
             if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
                 ends[1] = sorted(set(ends[1]) - set(ends[0]))
             self.chords.append(tuple(ends))
+        # molecules placed by the layout (not by hand) that stand in an earlier panel: (sid, maps of the atoms a reaction
+        # step left as they were, those atoms there centred (n, 2), whether the atoms lie almost on one line)
+        self.orient = []
+        self.use_orient = lay.orient and pid not in lay.orient_off
+        for sid in sids if self.use_orient else ():
+            ref = lay.earlier(sid)
+            if lay.sp[sid]['xy'] or ref is None:
+                continue
+            maps = [m for m in layout.skeleton_maps(lay.mol[sid], lay.mol[ref]) if m in lay.xy[ref]]
+            if len(maps) < 3:
+                continue
+            Q = np.array([lay.xy[ref][m] for m in maps], dtype=float)
+            Q -= Q.mean(axis=0)
+            sv = np.linalg.svd(Q, compute_uv=False)
+            self.orient.append((sid, maps, Q, sv[1] < 0.2 * sv[0]))
+        if self.orient:
+            lay.orient_used = True
         self._item_cache = {}
         self.blocked = set()        # molecules joined by a curved arrow that every arc meets ink, where they stood last priced alone
 
@@ -386,6 +406,23 @@ class Panel(object):
             total = 100.0 * total
         # white short of half a bond between two molecules
         total += GAP * self._gap(present, pts, boxes)
+        # drawn turned or mirrored against the same molecule in an earlier panel
+        if self.use_orient:
+            for sid, maps, Q, flat in self.orient:
+                if sid not in present:
+                    continue
+                P = pts[:, [refs[(sid, m)] for m in maps]]
+                P = P - P.mean(axis=1)[:, None]
+                fits = []
+                for f in ((1.0,) if flat else (1.0, -1.0)):
+                    a = (P[..., 0] * Q[:, 0] + f * P[..., 1] * Q[:, 1]).sum(axis=1)
+                    b = (P[..., 0] * Q[:, 1] - f * P[..., 1] * Q[:, 0]).sum(axis=1)
+                    fits.append((np.hypot(a, b), np.abs(np.arctan2(b, a)) / math.pi, f < 0))
+                if len(fits) == 1:
+                    total += ORIENT_W * fits[0][1]
+                else:
+                    mirrored = fits[1][0] > fits[0][0] + 1e-9
+                    total += ORIENT_W * np.where(mirrored, 1.0, fits[0][1])
         # reacting atoms out of reach of each other
         for sa, ea, sb, eb, lim in self.reach:
             if sa in present and sb in present:
@@ -822,12 +859,30 @@ def _text_cost(lay, pid):
     return GAP * cost
 
 
-def _whole(lay, panel):
+def _name_cost(lay, pid):
+    """GAP per bond two residue names of different molecules of the panel stand closer than the layout keeps them
+    (layout.TEXT_APART; the check fails under check_rules.TEXT_APART_BONDS, and the drawn names come nearer than these
+    boxes): part of the estimate Layout.run compares, not of the score settle lowers."""
+    p = lay.panels[lay.pidx[pid]]
+    names = []
+    for key in p['species']:
+        sid = '%s.%s' % (pid, key)
+        if sid in lay.xy:
+            names += [(sid, b) for b in lay.residue_boxes(sid, lay.expanded(sid, lay.xy[sid]))]
+    return GAP * sum(max(0.0, layout.TEXT_APART - layout._box_gap(a, b))
+                     for i, (sa, a) in enumerate(names) for sb, b in names[i + 1:] if sa != sb)
+
+
+def _whole(lay, panel, orient=True):
     """The whole panel score where the molecules stand: the pair part, the letters' collisions (panel_cost) and the
-    texts placed after settle (_text_cost)."""
+    texts placed after settle (_text_cost); without the orientation term when not orient."""
     geo = {s: panel.geometry(s, [lay.xy[s]]) for s in panel.sids}
-    return (float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0]) + lr.panel_cost(lay, panel.pid)
-            + _text_cost(lay, panel.pid))
+    was, panel.use_orient = panel.use_orient, panel.use_orient and orient
+    try:
+        pair = float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0])
+    finally:
+        panel.use_orient = was
+    return pair + lr.panel_cost(lay, panel.pid) + _text_cost(lay, panel.pid)
 
 
 def _pairs(lay, pid, sids):
@@ -1075,14 +1130,21 @@ def _settle_panel(lay, p, ctx):
     pid = p['id']
     sids = [s for s in ('%s.%s' % (pid, k) for k in p['species']) if s in lay.xy]
     if len(sids) < 2:
+        if sids:        # the estimate Layout.run compares: one molecule's letters and its texts
+            lay.panel_est[pid] = lr.panel_cost(lay, pid) + _text_cost(lay, pid)
         return
     base = _key(lay, pid) + (tuple(sorted((tuple(sorted(k)), v) for k, v in PAIR_EXTRA.items() if set(k) <= set(sids))),)
+    # the orientation term reads the earlier panels' places
+    base += ((lay.orient and pid not in lay.orient_off),
+             tuple(_sig(lay.xy[r]) for r in (lay.earlier(s) for s in sids) if r) if lay.orient else ())
     key = (base, CHOICE.get(pid))
     if key in _SETTLED and (pid not in CHOICE or base in _FOUND):
         if pid in CHOICE:
             lay.__dict__.setdefault('settle_found', {})[pid] = _FOUND[base]
-        places, note = _SETTLED[key]
+        places, note, est, used = _SETTLED[key]
         lay.xy.update({s: dict(xy) for s, xy in places.items()})
+        lay.panel_est[pid] = est
+        lay.orient_used = lay.orient_used or used
         if note:
             lay.notes.append(note)
         return
@@ -1146,6 +1208,7 @@ def _settle_panel(lay, p, ctx):
             if moved else None)
     if note:
         lay.notes.append(note)
-    _SETTLED[key] = ({s: dict(lay.xy[s]) for s in sids}, note)
+    lay.panel_est[pid] = _whole(lay, panel, orient=False) + _name_cost(lay, pid)
+    _SETTLED[key] = ({s: dict(lay.xy[s]) for s in sids}, note, lay.panel_est[pid], bool(panel.orient))
     while len(_SETTLED) > 200:
         _SETTLED.popitem(last=False)

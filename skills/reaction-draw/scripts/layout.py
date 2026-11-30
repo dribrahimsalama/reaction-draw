@@ -75,6 +75,18 @@ HAND_LENGTH_FAR = 0.6      # bonds: hand coordinates this far from one bond apar
 HAND_COLLAPSE_DEG = 60     # ... or 0.25 bond off with a bond angle at either atom under this (a squeezed-in atom); a
                            # long bond kept on purpose with standard angles (a 1.5-bond acyl carbon) stays as given
 HAND_REPAIR_ELEMENTS = {'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'}
+ORIENT_GAIN = 0.5          # bonds: hand coordinates of a molecule drawn turned against the same molecule in an earlier
+                           # panel give way to that earlier drawing (Layout.align_hand) when it fits this much nearer (RMS),
+ORIENT_DEG = 45.0          # ... and the turn is a mirror image or larger than this
+ORIENT_TURN = 60.0         # place_by_contact: score of a molecule turned half round, or mirrored, against its drawing
+                           # in an earlier panel (a written label beside a vertical root bond costs 40, a bond short of
+                           # white 300)
+ORIENT_SLACK = 1e-6        # a panel whose settle estimate (settle._whole without the orientation term, with the residue
+                           # names' white) grows by more than this when it keeps the way round of the other panels is
+                           # laid out as given (Layout.run)
+ORIENT_TRIES = 8           # layouts the search lays out beyond the layout as given (two ways per panel, panels in order)
+ORIENT_WHOLE_GAIN = 0.1    # turn_whole: the least drop of the panel's turn count (1 per mirrored molecule, turn/180 else)
+HAND_STEP = 30.0           # turn_whole: a panel turns by multiples of this (the hexagonal lattice stays one)
 
 
 def adiff(a, b):
@@ -841,6 +853,38 @@ def iupac_stereobonds(mol, xy, styles):
     return result
 
 
+def skeleton_maps(mol, omol):
+    """The maps whose atom has the same element and the same bonds (neighbor maps and orders) in both molecules: the
+    part of a molecule that a reaction step leaves as it was."""
+    bonds = lambda g, k: {(g.map[x], g.order[frozenset((k, x))]) for x in g.adj[k]}
+    return [m for m in mol.map if m in omol.idx and mol.atoms[mol.idx[m]]['symbol'] == omol.atoms[omol.idx[m]]['symbol']
+            and bonds(mol, mol.idx[m]) == bonds(omol, omol.idx[m])]
+
+
+def orientation(old, new, mirror_ok=True):
+    """How points old {key: (x, y)} stand against new (the same keys), up to a shift: (RMS left after the best turn,
+    or mirror image and turn, when mirror_ok; that turn in degrees, 0-180; whether it is a mirror image; RMS as they
+    stand).  Points almost on one line are never called mirrored."""
+    ks = list(old)
+    cx, cy = sum(old[k][0] for k in ks) / len(ks), sum(old[k][1] for k in ks) / len(ks)
+    nx, ny = sum(new[k][0] for k in ks) / len(ks), sum(new[k][1] for k in ks) / len(ks)
+    A = [(old[k][0] - cx, old[k][1] - cy) for k in ks]
+    B = [(new[k][0] - nx, new[k][1] - ny) for k in ks]
+    sa, sb = sum(x * x + y * y for x, y in A), sum(x * x + y * y for x, y in B)
+    xx = sum(x * x for x, _ in A) - sum(y * y for _, y in A)
+    xy2 = 2 * sum(x * y for x, y in A)
+    flat = math.hypot(xx, xy2) > 0.9 * sa               # the spread across is under about a fifth of the length
+    best = None
+    for f in ((1, -1) if mirror_ok and not flat else (1,)):
+        a = sum(p[0] * q[0] + f * p[1] * q[1] for p, q in zip(A, B))
+        b = sum(p[0] * q[1] - f * p[1] * q[0] for p, q in zip(A, B))
+        res = math.sqrt(max(0.0, sa + sb - 2 * math.hypot(a, b)) / len(ks))
+        if best is None or res < best[0] - 1e-9:
+            best = (res, abs(math.degrees(math.atan2(b, a))), f == -1)
+    kept = math.sqrt(sum((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 for p, q in zip(A, B)) / len(ks))
+    return best + (kept,)
+
+
 def transform(pos, rot=0.0, mirror=False, flip=None):
     """Turn a {key: (x, y)} shape by rot degrees (counterclockwise on the page) after mirroring it up-down (mirror)
     and/or applying flip ('x' left-right, 'y' up-down, 'xy')."""
@@ -911,13 +955,32 @@ def straighten(mol, pos, key=None):
 
 
 # ------------------------------------------------------------------------------------------ the figure
+_ORIENT_CHOICE = collections.OrderedDict()     # input -> the ways the search chose (Layout.run)
+
+
+def _spec_key(spec):
+    """The input as the search reads it: its panels and molecules (hand coordinates and all), and the layout settings
+    the drawing's retries change are left out on purpose (they keep the chosen ways)."""
+    import hashlib
+    return hashlib.sha1(repr((spec.get('name'), spec['panels'], sorted(
+        (k, sorted((kk, repr(vv)) for kk, vv in v.items())) for k, v in spec['species_by_id'].items()))).encode()).hexdigest()
+
+
 class Layout(object):
-    def __init__(self, spec):
+    def __init__(self, spec, orient=True, orient_off=(), whole=()):
         self.spec = spec
         self.style = spec['style']
         self.panels = spec['panels']
         self.pidx = {p['id']: k for k, p in enumerate(self.panels)}
-        self.sp = spec['species_by_id']
+        self.sp = dict(spec['species_by_id'])      # align_hand replaces entries of this copy, not of the spec
+        self.orient = orient            # the same molecule kept the way round it stands in earlier panels ...
+        self.orient_off = set(orient_off)   # ... except in these panels (run: where keeping it made the estimate worse)
+        self.whole = set(whole)         # panels turned as one piece once placed (turn_whole), not molecule by molecule
+        self.orient_used = False
+        self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
+        self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
+        self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
+        self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
         self.xy = {}                    # sid -> {map: (x, y)} in its panel's frame
         self.chain = {}                 # sid -> main chain maps
@@ -1435,6 +1498,155 @@ class Layout(object):
             xy = cleared
         self.xy[sid] = xy
 
+    def earlier(self, sid):
+        """The appearance of the same molecule in the nearest earlier panel that is placed, else None."""
+        here = self.pidx[self.sp[sid]['panel']]
+        for k in range(here - 1, -1, -1):
+            other = '%s.%s' % (self.panels[k]['id'], self.sp[sid]['key'])
+            if other in self.xy and (other not in self.deviant or self.sp[sid]['panel'] in self.whole):
+                return other        # a panel searched as one piece compares with the earlier panels as drawn
+        return None
+
+    def align_hand(self, pid):
+        """The same molecule drawn the same way round in neighboring panels: a molecule placed by hand whose hand
+        coordinates stand turned (over ORIENT_DEG) or mirrored against its drawing in the nearest earlier panel, when
+        that drawing fits them ORIENT_GAIN nearer, gives up its hand coordinates; the layout then copies the earlier
+        drawing (derive) and seats it at its partners by its contacts, and settle arranges the panel.  Compared are the
+        atoms a reaction step leaves as they were (skeleton_maps).  Kept as given: the panel's first molecule (the frame
+        of the hand coordinates), a molecule no arrow or hydrogen bond joins to the rest, a transition state, a molecule
+        the input turns or mirrors, and one with a stereocenter or a wedge or hash asked in bond_style.  A text given at
+        a place ("xy") whose nearest atom belongs to such a molecule goes with that atom (as "near" it, in the same
+        direction and distance)."""
+        if not self.orient:
+            return
+        if pid in self.whole and pid not in self.orient_off:
+            return                      # turned as one piece once placed (turn_whole)
+        panel = self.panels[self.pidx[pid]]
+        keys = panel['species']
+        joined = {s for sa, _, sb, _, _ in self.contacts(pid) for s in (sa, sb)}
+        gone = set()
+        for key in keys:
+            sid = '%s.%s' % (pid, key)
+            sp, mol = self.sp[sid], self.mol[sid]
+            ref = self.earlier(sid) if sp['xy'] else None
+            if ref is None:
+                continue
+            maps = [m for m in skeleton_maps(mol, self.mol[ref]) if m in sp['xy'] and m in self.xy[ref]]
+            if len(maps) < 3:
+                continue
+            res, deg, mirrored, kept = orientation({m: sp['xy'][m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+            if kept - res < ORIENT_GAIN or not mirrored and deg <= ORIENT_DEG:
+                continue
+            if pid in self.orient_off or key == keys[0] or sid not in joined or sp.get('ts') or sp['rotate'] or sp['flip'] or mol.stereogenic \
+                    or any(st in ('wedge', 'hash') for st in sp['bond_style'].values()):
+                self.deviant.add(sid)       # kept as given: later panels compare with the drawing before it
+                continue
+            gone.add(sid)
+            self.unhanded.add(sid)
+            self.sp[sid] = dict(sp, xy={})
+            self.orient_used = True
+            self.notes.append('%s: hand coordinates stood %s against %s; drawn as there (%d atoms, %.2f -> %.2f bonds)'
+                              % (sid, 'mirrored' if mirrored else 'turned %.0f degrees' % deg, ref, len(maps), kept, res))
+        if not gone:
+            return
+        hand = [('%s.%s' % (pid, k), m, p) for k in keys for m, p in self.spec['species_by_id']['%s.%s' % (pid, k)]['xy'].items()]
+        for i, t in enumerate(panel['texts']):
+            if 'xy' not in t or not hand:
+                continue
+            sid, m, p = min(hand, key=lambda h: dist(h[2], t['xy']))
+            if sid in gone:
+                d = dist(p, t['xy'])
+                self.text_over[(pid, i)] = dict({k: v for k, v in t.items() if k != 'xy'}, near={'sid': sid, 'atom': m},
+                                                dir=ang(t['xy'][0] - p[0], t['xy'][1] - p[1]) if d > 1e-6 else None,
+                                                dist=max(0.0, d - CAP * t['size'] / self.style['bond_length_pt'] / 2))
+
+    def turn_whole(self, pid):
+        """A panel searched as one piece (run), once its molecules joined to the first one are placed: the whole panel
+        turned (by HAND_STEP) and, when no molecule of it has a stereocenter, a wedge or hash asked, is a transition state
+        or is turned or mirrored by the input, mirrored, so that its molecules stand nearest the way round of the same
+        molecules in the nearest earlier panel (as placed) and in the next panel (its hand coordinates); every place
+        keeps its distance to every other, so arrows, hydrogen bonds and texts keep their places on the molecules.  The
+        molecules placed later (hand coordinates) and the texts and "near" directions turn with it."""
+        if pid not in self.whole or pid in self.orient_off or not self.orient:
+            return
+        panel = self.panels[self.pidx[pid]]
+        sids = ['%s.%s' % (pid, k) for k in panel['species']]
+        placed = [sid for sid in sids if sid in self.xy]
+        if not placed:
+            return
+        nxt = self.next_panel.get(pid)
+        pairs = []                  # (sid, {map: place here}, {map: place there})
+        for sid in sids:
+            here = self.xy.get(sid) or self.sp[sid]['xy']
+            ref = self.earlier(sid)
+            if ref is not None:
+                maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in here and m in self.xy[ref]]
+                if len(maps) >= 3:
+                    pairs.append(({m: here[m] for m in maps}, {m: self.xy[ref][m] for m in maps}))
+            later = '%s.%s' % (nxt, self.sp[sid]['key']) if nxt is not None else None
+            if later in self.sp and self.spec['species_by_id'][later]['xy']:
+                there = self.spec['species_by_id'][later]['xy']
+                maps = [m for m in skeleton_maps(self.mol[sid], self.mol[later]) if m in here and m in there]
+                if len(maps) >= 3:
+                    pairs.append(({m: here[m] for m in maps}, {m: there[m] for m in maps}))
+        if not pairs:
+            return
+        mirror_ok = not any(self.mol[sid].stereogenic or self.sp[sid].get('ts') or self.sp[sid]['rotate'] or self.sp[sid]['flip']
+                            or any(st in ('wedge', 'hash') for st in self.sp[sid]['bond_style'].values()) for sid in sids)
+        pts = [p for sid in placed for p in self.xy[sid].values()]
+        cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+
+        def turn(rot, f):
+            c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+            return lambda p: (cx + (p[0] - cx) * c + f * (p[1] - cy) * sn, cy - (p[0] - cx) * sn + f * (p[1] - cy) * c)
+
+        def cost(go):
+            out = 0.0
+            for a, b in pairs:
+                _, deg, mirrored, _ = orientation({m: go(p) for m, p in a.items()}, b)
+                out += 1.0 if mirrored else deg / 180.0
+            return out
+        kept = cost(turn(0.0, 1))
+        best = min((cost(turn(rot, f)), rot != 0 or f != 1, rot, f) for f in ((1, -1) if mirror_ok else (1,))
+                   for rot in range(0, 360, int(HAND_STEP)))
+        if best[0] > kept - ORIENT_WHOLE_GAIN:
+            return
+        go = turn(best[2], best[3])
+        o = go((cx, cy))
+        go_dir = lambda d: ang(go(add((cx, cy), vec(d)))[0] - o[0], go(add((cx, cy), vec(d)))[1] - o[1])
+        for sid in sids:
+            if sid in self.xy:
+                self.xy[sid] = {m: go(p) for m, p in self.xy[sid].items()}
+            near = self.sp[sid]['near']
+            if near is not None and near.get('dir') is not None:
+                near = dict(near, dir=go_dir(float(near['dir'])))
+            self.sp[sid] = dict(self.sp[sid], xy={m: go(p) for m, p in self.sp[sid]['xy'].items()}, near=near)
+        for i, t in enumerate(panel['texts']):
+            if 'xy' in t:
+                self.text_over[(pid, i)] = dict(t, xy=go(t['xy']))
+            elif t.get('dir') is not None:
+                self.text_over[(pid, i)] = dict(t, dir=go_dir(float(t['dir'])))
+        self.orient_used = True
+        self.notes.append('panel %s: turned %.0f degrees%s as one piece, nearer the way round of the panels on either side '
+                          '(%.2f -> %.2f)' % (pid, best[2], ' and mirrored' if best[3] == -1 else '', kept, best[0]))
+
+    def mismatch(self, pid):
+        """How far the panel's molecules stand turned from the same molecules in the nearest earlier panel that holds
+        them: per molecule 1 when mirrored, else the turn over 180 degrees (skeleton_maps, at least 3 atoms)."""
+        out = 0.0
+        here = self.pidx[pid]
+        for key in self.panels[here]['species']:
+            sid = '%s.%s' % (pid, key)
+            ref = next(('%s.%s' % (self.panels[k]['id'], key) for k in range(here - 1, -1, -1)
+                        if '%s.%s' % (self.panels[k]['id'], key) in self.xy), None)
+            if ref is None or sid not in self.xy:
+                continue
+            maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in self.xy[ref] and m in self.xy[sid]]
+            if len(maps) >= 3:
+                _, deg, mirrored, _ = orientation({m: self.xy[sid][m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+                out += 1.0 if mirrored else deg / 180.0
+        return out
+
     def reference(self, sid):
         """The placed appearance of the same molecule this one copies: the nearest earlier panel, else the nearest later one."""
         sp = self.sp[sid]
@@ -1444,7 +1656,9 @@ class Layout(object):
             other = '%s.%s' % (p['id'], sp['key'])
             if other != sid and other in self.xy:
                 k = self.pidx[p['id']]
-                cands.append(((0 if k < here else 1, abs(k - here)), other))
+                # a drawing kept turned against the panels before it (align_hand) is copied last
+                cands.append(((other in self.deviant and sp['panel'] not in self.orient_off | self.whole, 0 if k < here else 1,
+                               abs(k - here)), other))
         return min(cands)[1] if cands else None
 
     def before(self, sid):
@@ -1941,6 +2155,12 @@ class Layout(object):
         self.chain[sid] = chain
         shape = transform(shape, sp['rotate'], False, sp['flip'])
         fixed_orientation = bool(sp['flip']) or bool(sp['rotate'])
+        # a molecule drawn in an earlier panel starts from that drawing: turns and mirror images away from it cost
+        ref = self.earlier(sid) if self.orient and sp['panel'] not in self.orient_off and not fixed_orientation else None
+        if ref is not None:
+            chain = self.chain.get(sid)
+            shape = self.derive(sid, ref)
+            self.chain[sid] = chain or self.chain.get(sid, [])
         links = sorted(links, key=lambda l: -l[3])
         my_end, osid, oend, weight = links[0]
         apt = self.end_point(osid, oend, self.xy[osid])
@@ -1971,6 +2191,8 @@ class Layout(object):
                         score += 1.0 * min(adiff(face, u) for u in ua)
                     t = rot % 180
                     score += 2.0 * min(t, 180 - t)
+                    if ref is not None:
+                        score += ORIENT_TURN * min(rot, 360 - rot) / 180.0 + (ORIENT_TURN if mirror else 0.0)
                     score += 300.0 * self.shortfall(sid, xy, other_ink)
                     ex = self.expanded(sid, xy)
                     mine = [self.label_box(sid, m, ex) for m in ex]
@@ -1994,6 +2216,17 @@ class Layout(object):
                     if best is None or key < best[0]:
                         best = (key, xy, ub_dir)
         xy, ub_dir = best[1], best[2]
+        if sid in self.unhanded and ref is not None:
+            # set aside for its earlier drawing, it cannot keep that drawing's way round at its partners either: it
+            # takes back its hand coordinates (place lays them over these places)
+            maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in self.xy[ref]]
+            _, deg, mirrored, _ = orientation({m: xy[m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+            if mirrored or deg > ORIENT_DEG:
+                self.sp[sid] = self.spec['species_by_id'][sid]
+                self.unhanded.discard(sid)
+                self.deviant.add(sid)
+                self.notes.append('%s: at its partners it cannot stand as %s does; hand coordinates kept' % (sid, ref))
+                return xy
         # two an arrow or a forming bond joins: where their letters or bonds come within SPECIES_GAP of each other
         # (a written CH3 facing its attacker), the molecule steps out along the same line, by at most one bond length,
         # into no more crowding than it had
@@ -2040,6 +2273,8 @@ class Layout(object):
         sp = self.sp[sid]
         if sp.get('offset') or sp['xy'] or sp['near'] is not None:
             return xy
+        if sid in self.unhanded:
+            return self.place_by_contact(sid, links)     # its hand coordinates set aside: seated at its partners
         ref_panel = self.sp[self.reference(sid)]['panel']
         for _, osid, oend, _ in sorted(links, key=lambda l: -l[3]):
             oref = '%s.%s' % (ref_panel, self.sp[osid]['key'])
@@ -2052,6 +2287,9 @@ class Layout(object):
             shifted = {k: (p[0] + dx, p[1] + dy) for k, p in xy.items()}
             if self.shortfall(sid, shifted, self.panel_ink(self.sp[sid]['panel'], skip=sid)) <= 1e-9:
                 return shifted
+            if self.orient and sp['panel'] not in self.orient_off:
+                # keeping orientation: seated at its partners, turns away from the earlier drawing priced
+                return self.place_by_contact(sid, links)
             pts = [m] + [n for n in self.mol[osid].nb_maps(m) if n in self.xy[oref] and n in self.xy[osid]]
             go = rigid_fit({k: self.xy[oref][k] for k in pts}, {k: self.xy[osid][k] for k in pts})
             return {k: go(p) for k, p in xy.items()}
@@ -2141,12 +2379,64 @@ class Layout(object):
 
     # ---- the whole figure
     def run(self):
+        """The layout (arrange).  Where keeping the molecules the way round they stand in earlier panels (align_hand,
+        settle's orientation term) made a panel's settle estimate worse than the layout without it, those panels are
+        laid out again without it."""
+        if not self.orient or self.orient_off or self.whole:
+            return self._run()                 # a layout of the search itself, or one asked without it
+        key = _spec_key(self.spec)
+        if key in _ORIENT_CHOICE:
+            # the drawing's retries lay the same input out again: the panels keep the ways the search chose
+            off, whole, notes = _ORIENT_CHOICE[key]
+            final = Layout(self.spec, orient_off=off, whole=whole)
+            out = final._run()
+            self.__dict__.update(final.__dict__)
+            self.notes.extend(notes)
+            return out
+        base = Layout(self.spec, orient=False)
+        best_out = base._run()
+        best = base
+        ids = [p['id'] for p in self.panels if p['species']]
+        total = lambda lay: sum(lay.mismatch(pid) for pid in ids)
+        chosen, tries = {}, 0
+        # panel by panel in order, each tried molecule by molecule and as one piece with the panels before it as
+        # chosen and the later ones as given; a way is kept when no panel's estimate grows over the layout as given
+        # and the molecules stand nearer the earlier panels' way round
+        for pid in ids:
+            if best.mismatch(pid) < 1e-6:
+                continue
+            pick = None
+            for way in ('molecules', 'whole'):
+                if tries >= ORIENT_TRIES:
+                    break
+                tries += 1
+                trial = dict(chosen, **{pid: way})
+                lay = Layout(self.spec, orient_off=set(ids) - set(trial), whole={q for q, w in trial.items() if w == 'whole'})
+                out = lay._run()
+                if lay.orient_used and all(lay.panel_est.get(q, 0.0) <= base.panel_est.get(q, 0.0) + ORIENT_SLACK for q in ids) \
+                        and total(lay) < total(best) - 1e-6:
+                    best, best_out, pick = lay, out, trial
+            if pick is not None:
+                chosen = pick
+        off = set(ids) - set(chosen)
+        whole = {q for q, w in chosen.items() if w == 'whole'}
+        notes = ['panel %s: kept the way round of the earlier panels (%s; turned %.2f -> %.2f)'
+                 % (q, chosen[q], base.mismatch(q), best.mismatch(q)) for q in sorted(chosen)]
+        _ORIENT_CHOICE[key] = (off, whole, notes)
+        while len(_ORIENT_CHOICE) > 20:
+            _ORIENT_CHOICE.popitem(last=False)
+        self.__dict__.update(best.__dict__)
+        self.notes.extend(notes)
+        return best_out
+
+    def _run(self):
         order = [p['id'] for p in self.panels]
         for pid in order:
             panel = self.panels[self.pidx[pid]]
             keys = panel['species']
             if not keys:
                 continue
+            self.align_hand(pid)
             anchor = '%s.%s' % (pid, keys[0])
             ref = self.reference(anchor)
             self.place(anchor, self.derive(anchor, ref) if ref else self.history(anchor) or self.anchor_frame(anchor))
@@ -2193,6 +2483,7 @@ class Layout(object):
                     progress = True
                 if not progress:
                     break
+            self.turn_whole(pid)
         for _ in range(2):
             for pid in order:
                 for key in self.panels[self.pidx[pid]]['species']:
@@ -2494,7 +2785,8 @@ class Layout(object):
             lo, hi = max(ba[1], bb[1]), min(ba[3], bb[3])    # the heights both reach, else halfway between them
             x, y = (ba[2] + bb[0]) / 2.0, (lo + hi) / 2.0 if lo <= hi else (ba[1] + ba[3] + bb[1] + bb[3]) / 4.0
             out.append({'text': '+', 'x': x, 'y': y, 'size': size, 'align': 'center', 'box': (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)})
-        for t in p['texts']:
+        for ti, t in enumerate(p['texts']):
+            t = self.text_over.get((pid, ti), t)
             w, h = text_width(plain(t['text']), t['size'], bpt), CAP * t['size'] / bpt
             shift = {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[t['align']]    # anchor x -> middle of the box: x + shift
 

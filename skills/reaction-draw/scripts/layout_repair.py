@@ -1681,6 +1681,21 @@ def _crowded_roots(lay, sid, gap):
     return sorted(ids)
 
 
+def _turned_from_earlier(lay, sid, xy):
+    """0 when molecule sid at xy stands as the same molecule in the nearest earlier panel, up to 1 turned half round,
+    1 mirrored (settle.ORIENT_W's measure); 0 without such a molecule or when the layout keeps no orientation."""
+    if not getattr(lay, 'orient', False) or lay.sp[sid]['panel'] in lay.orient_off:
+        return 0.0
+    ref = lay.earlier(sid)
+    if ref is None:
+        return 0.0
+    maps = [m for m in layout.skeleton_maps(lay.mol[sid], lay.mol[ref]) if m in lay.xy[ref] and m in xy]
+    if len(maps) < 3:
+        return 0.0
+    _, deg, mirrored, _ = layout.orientation({m: xy[m] for m in maps}, {m: lay.xy[ref][m] for m in maps})
+    return 1.0 if mirrored else deg / 180.0
+
+
 def untangle_letters(lay):
     """Layout.run, before the satellites and settle: a species whose letters come closer than the letters check
     (LETTER_CLEAR_PT) to its own letters or bonds, counted as the check counts them (_letter_shortfall), tries the
@@ -1709,8 +1724,12 @@ def untangle_letters(lay):
                     continue
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
-                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 and (best is None or after < best[0]):
-                    best = (after, candidate, reason)
+                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9:
+                    # of moves that leave the same shortfall, the one keeping the way round the molecule stands in the
+                    # nearest earlier panel
+                    turn = _turned_from_earlier(lay, sid, candidate)
+                    if best is None or after < best[0] - 1e-9 or after <= best[0] + 1e-9 and turn < best[3] - 1e-9:
+                        best = (after, candidate, reason, turn)
             lay.xy[sid] = xy
             if best is None:
                 break
