@@ -4,6 +4,8 @@
 
 Four models were tested at high effort on 11 reaction-mechanism problems (44 runs): two Claude models (Sonnet 5.5 and Haiku 5.5) in Claude Code, and two GPT models (Sol 6.2 and Luna 6) in Codex CLI. 43 of the 44 runs passed the automated drawing checks, and independent judging found **26 runs passed (PASS), 15 had concerns (PARTIAL), and 3 failed (FAIL)**.
 
+These are different measures: the automated checks assess drawing structure and readability, while the independent verdicts also assess whether the chemistry matches the reference. A `RESULT: all checks pass` line alone does not establish chemical correctness; use the source-to-mechanism review in the skill before describing a figure as source-checked.
+
 ## Setup and prompts
 
 Each run started in a clean directory containing only the `./reaction-draw/` skill folder and, for paper-based problems, the source paper in `./paper/` (including Supporting Information for Orf30). Claude Code ran with `claude -p --safe-mode`, and Codex CLI ran with an empty `HOME`. Each agent received a single prompt with no additional instructions or follow-up.
