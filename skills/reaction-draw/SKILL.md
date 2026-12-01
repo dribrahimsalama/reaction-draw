@@ -7,6 +7,8 @@ description: Draw chemical structures and electron-pushing mechanisms from paper
 
 Use the bundled scripts for layout, numbering, arrows, and checks; do not read their source or write your own PDF parser, checker, or renderer.
 
+For AQA A-level electrophilic aromatic substitution figures in the bundled house style, use the dedicated `scripts/render_aqa_eas.py` renderer and the `aqa_eas_*.json` templates. This produces SVG and PNG; use `draw_figure.py` separately when an editable ChemDraw CDXML source is needed.
+
 ## Steps
 
 Run the scripts using this folder's path, and keep both the input JSON file ([format and commands](scripts/README.md)) and the output folder (`DIR`) in your working directory.

@@ -2,6 +2,11 @@
 
 Copy the closest template file and adapt the chemistry to match the paper's figure and legend. Keep atom map numbers consistent across all panels. At each side-chain root, replace unnumbered residue labels with the paper's three-letter codes and residue numbers (e.g., Glu170, Lys91). If a stereocenter disappears in a later panel, prefix its `expected_stereo` entry with the panel name (e.g., `E.plp:211`).
 
+For the dedicated AQA A-level electrophilic aromatic substitution SVG/PNG profile, use `render_aqa_eas.py` with these separate profile inputs (they do not use the `draw_figure.py` graph schema):
+
+- [aqa_eas_nitration.json](aqa_eas_nitration.json): nitration of benzene. [PNG preview](aqa_eas_nitration.png) · [105 mm / 300 dpi preview](aqa_eas_nitration_105mm_300dpi.png) · [SVG](aqa_eas_nitration.svg)
+- [aqa_eas_bromination.json](aqa_eas_bromination.json): bromination of benzene as an extension mechanism. [PNG preview](aqa_eas_bromination.png) · [SVG](aqa_eas_bromination.svg)
+
 - [beza.json](beza.json): SAM methyl transfer (SN2 at the methyl carbon). Replace the acceptor, residue, and subsequent steps.
 - [proton_transfer.json](proton_transfer.json): His general-base proton transfer from water. Replace the root label, acid/base side chain, and protonation states. [Preview](proton_transfer.png)
 - [plp_aldimines.json](plp_aldimines.json): Internal Lys aldimine, gem-diamine, proton transfer, external amino-acid aldimine, and localized C-alpha carbanion resonance form, with curved arrows for every step of the aldimine exchange. Replace R, residue labels, protonation, and stereochemistry (written as an L-amino acid) while keeping PLP ring maps 101–106 fixed. [Preview](plp_aldimines.png)

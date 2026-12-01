@@ -1,0 +1,64 @@
+{
+  "style_profile": "aqa-a-level-eas",
+  "figure_id": "bromination_mechanism",
+  "title": "Bromination of benzene",
+  "canvas": {
+    "width": 2400,
+    "height": 1500,
+    "background": "#ffffff"
+  },
+  "conditions": "Bromine with an iron(III) bromide catalyst",
+  "conditions_display": "Conditions: Br₂ with FeBr₃ catalyst",
+  "electrophile_formation": "Br2 + FeBr3 -> Br+ + FeBr4-",
+  "electrophile_formation_display": "Br₂  +  FeBr₃   →   Br⁺  +  FeBr₄⁻",
+  "electrophile_structure": {
+    "bonds": [],
+    "atoms": [
+      {
+        "y": 0,
+        "bond_clearance": 0,
+        "size": 58,
+        "id": "Br",
+        "x": 0,
+        "label": "Br⁺"
+      }
+    ],
+    "center": [
+      785,
+      790
+    ],
+    "arrow_end_offset": [
+      -37,
+      -42
+    ],
+    "target_atom": "Br"
+  },
+  "mechanism_arrow_policy": {
+    "attack": "ring-to-electrophile-atom",
+    "deprotonation": "C-H-bond-to-ring",
+    "additional_electrophile_arrows": false
+  },
+  "steps": [
+    {
+      "stage": "Benzene + activated bromine",
+      "arrows": [
+        "ring pi electrons -> Br+ atom"
+      ]
+    },
+    {
+      "stage": "Intermediate",
+      "representation": "sp3 carbon bearing H and Br; horseshoe over C2-C6; positive charge inside; gap at C1"
+    },
+    {
+      "stage": "Bromobenzene",
+      "arrow": "C-H bond -> ring; aromaticity restored"
+    }
+  ],
+  "substituent_label": "Br",
+  "intermediate_description": "sp³ carbon bears H and Br; positive charge delocalised",
+  "catalyst_regeneration": "H+ + FeBr4- -> HBr + FeBr3",
+  "catalyst_regeneration_display": "H⁺  +  FeBr₄⁻   →   HBr  +  FeBr₃",
+  "style": "AQA A-level electrophilic aromatic substitution",
+  "electrophile_heading": "Electrophile activation",
+  "regeneration_heading": "Catalyst regeneration"
+}

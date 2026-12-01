@@ -2,6 +2,17 @@
 
 A single command converts a JSON input file into a validated figure drawn with [Octet Draw](https://github.com/SamChemMan/Octet-Draw)'s rendering code, producing `.cdxml` (for ChemDraw), SVG, PNG, and a check summary. See [`../SKILL.md`](../SKILL.md) for the full workflow.
 
+## AQA A-level aromatic substitution profile
+
+For the AQA house style used for electrophilic aromatic substitution, render the bundled profile inputs with the dedicated SVG/PNG renderer:
+
+```bash
+python skills/reaction-draw/scripts/render_aqa_eas.py --input skills/reaction-draw/templates/aqa_eas_nitration.json --out DIR
+python skills/reaction-draw/scripts/render_aqa_eas.py --input skills/reaction-draw/templates/aqa_eas_bromination.json --out DIR
+```
+
+When running from `skills/reaction-draw`, shorten the paths to `scripts/render_aqa_eas.py` and `templates/aqa_eas_nitration.json`. The renderer uses the named `aqa-a-level-eas` profile, including the two-arrow exam sequence, open deep horseshoe intermediate, formula-aware two-line caption, superscript ionic charges, and the compact C–H return arrow. It writes an SVG master and a 2400 × 1500 PNG. Playwright and Chromium are required; `--browser-cache PATH` is optional when Chromium is installed in a non-default location. These profile JSON files are not inputs to `draw_figure.py` and do not produce CDXML.
+
 If any dependency is missing, run `python draw_figure.py --check-env` to see what to install.
 
 ## Input format

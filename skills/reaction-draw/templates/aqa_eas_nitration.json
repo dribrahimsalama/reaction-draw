@@ -1,0 +1,92 @@
+{
+  "style_profile": "aqa-a-level-eas",
+  "figure_id": "nitration_mechanism",
+  "title": "Nitration of benzene",
+  "canvas": {
+    "width": 2400,
+    "height": 1500,
+    "background": "#ffffff"
+  },
+  "conditions": "Concentrated HNO3 and concentrated H2SO4; about 50 °C",
+  "conditions_display": "Conditions: concentrated nitric acid and concentrated sulfuric acid; about 50 °C",
+  "electrophile_formation": "HNO3 + H2SO4 -> NO2+ + H2O + HSO4-",
+  "electrophile_formation_display": "HNO₃  +  H₂SO₄   →   NO₂⁺  +  H₂O  +  HSO₄⁻",
+  "electrophile_structure": {
+    "center": [
+      703,
+      790
+    ],
+    "target_atom": "N",
+    "arrow_end_offset": [
+      -48,
+      -28
+    ],
+    "atoms": [
+      {
+        "id": "N",
+        "label": "N",
+        "x": 0,
+        "y": 0,
+        "bond_clearance": 28,
+        "charge": "+",
+        "charge_offset": [
+          45,
+          -49
+        ],
+        "charge_size": 30
+      },
+      {
+        "id": "O_top",
+        "label": "O",
+        "x": 0,
+        "y": -100,
+        "bond_clearance": 28
+      },
+      {
+        "id": "O_bottom",
+        "label": "O",
+        "x": 0,
+        "y": 100,
+        "bond_clearance": 28
+      }
+    ],
+    "bonds": [
+      {
+        "from": "N",
+        "to": "O_top",
+        "order": 2
+      },
+      {
+        "from": "N",
+        "to": "O_bottom",
+        "order": 2
+      }
+    ]
+  },
+  "mechanism_arrow_policy": {
+    "attack": "ring-to-electrophile-atom",
+    "deprotonation": "C-H-bond-to-ring",
+    "additional_electrophile_arrows": false
+  },
+  "steps": [
+    {
+      "stage": "Benzene + nitronium ion",
+      "arrows": [
+        "ring pi electrons -> nitrogen"
+      ]
+    },
+    {
+      "stage": "Intermediate",
+      "representation": "sp3 carbon bearing H and NO2; horseshoe over C2-C6; positive charge inside; gap at C1"
+    },
+    {
+      "stage": "Nitrobenzene",
+      "arrow": "C-H bond -> ring; aromaticity restored"
+    }
+  ],
+  "substituent_label": "NO₂",
+  "intermediate_description": "sp³ carbon bears H and NO₂; positive charge delocalised",
+  "catalyst_regeneration": "H+ + HSO4- -> H2SO4",
+  "catalyst_regeneration_display": "H⁺  +  HSO₄⁻   →   H₂SO₄",
+  "style": "AQA A-level electrophilic aromatic substitution"
+}
