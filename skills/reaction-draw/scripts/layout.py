@@ -20,7 +20,6 @@ ARROW_MIN = 3.0             # shortest reaction arrow
 PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
 TITLE_GAP = 0.8             # from the lowest drawing of a row to the middle of its titles (about 7.5 pt of white above them)
-TITLE_DROP_MIN = 0.25       # a panel whose bottom is higher than its row's by more than this (bond lengths) moves down to it
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
                             # panels wrap into rows that fit it, two or more panels to a row
