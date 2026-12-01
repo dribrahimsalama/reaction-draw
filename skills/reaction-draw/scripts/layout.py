@@ -3329,26 +3329,13 @@ class Layout(object):
         for sid, xy in self.xy.items():
             ox, oy = offsets[self.sp[sid]['panel']]
             xy_out[sid] = {m: (x + ox, y + oy) for m, (x, y) in xy.items()}
-        # reaction arrows: a straight arrow between two panels of a row stands at the middle height of the structures
-        # before and after it taken as one (all the species of both panels); an arrow coming into a row from the row
-        # before it stands as high as the arrow leaving its panel in the row (else at the middle of its structures)
-        def sbox(pid):
+        # reaction arrows: the straight arrows of a row (and one coming into it from the row before) share one height,
+        # the mean of the middle heights of the row's panels (the species of a panel taken as one)
+        def mid(pid):
             p = self.panels[self.pidx[pid]]
             ab = self.bbox(['%s.%s' % (pid, k) for k in p['species']]) if p['species'] else pboxes[pid]
-            return ab[1] + offsets[pid][1], ab[3] + offsets[pid][1]
-
-        def pair_y(a, b):
-            (a1, a2), (b1, b2) = sbox(a), sbox(b)
-            return (min(a1, b1) + max(a2, b2)) / 2.0
-
-        def into_row_y(b):
-            for r2 in arrows:
-                c, d = r2['from'], r2['to']
-                if b in (c, d) and row_of[c] == row_of[d] and abs(col_of[c] - col_of[d]) == 1 \
-                        and (c, d) not in column_arrows and not ('from_pt' in r2 and 'to_pt' in r2):
-                    return pair_y(c, d)
-            y1, y2 = sbox(b)
-            return (y1 + y2) / 2.0
+            return (ab[1] + ab[3]) / 2.0 + offsets[pid][1]
+        row_y = {ri: sum(mid(q) for q in row) / len(row) for ri, row in enumerate(rows)}
         rarrows = []
         for r in arrows:
             a, b = r['from'], r['to']
@@ -3381,16 +3368,16 @@ class Layout(object):
                                        xy_out[r[k]['sid']][r[k]['atom']][1] + r[k]['dxy'][1]) for k in ('from_pt', 'to_pt')]
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[b] == col_of[a] + 1:
-                y = pair_y(a, b)
+                y = row_y[row_of[b]]
                 x1 = ba[2] + ARROW_GAP
                 x2 = bb[0] - ARROW_GAP
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y, 'x2': x2, 'y2': y, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[a] == col_of[b] + 1:
-                y = pair_y(a, b)
+                y = row_y[row_of[b]]
                 rarrows.append({'kind': r['kind'], 'x1': ba[0] - ARROW_GAP, 'y1': y, 'x2': bb[2] + ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
             else:
-                y = into_row_y(b)
+                y = row_y[row_of[b]]
                 rarrows.append({'kind': r['kind'], 'x1': bb[0] - ARROW_GAP - L, 'y1': y, 'x2': bb[0] - ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
         for ra, r in zip(rarrows, arrows):                # one drawn arrow per asked arrow, in order
