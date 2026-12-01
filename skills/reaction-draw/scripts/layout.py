@@ -1077,6 +1077,7 @@ class Layout(object):
         self.whole = set(whole)         # panels turned as one piece once placed (turn_whole), not molecule by molecule
         self.orient_used = False
         self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
+        self.plus_text = set()          # (panel, text index) of a free "+" text the layout draws as a plus pair
         self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
         self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
         self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
@@ -3003,6 +3004,8 @@ class Layout(object):
         centre = self.panel_points(pid)
         centre = (sum(q[0] for q, _ in centre) / len(centre), sum(q[1] for q, _ in centre) / len(centre)) if centre else None
         for ti, t in enumerate(p['texts']):
+            if (pid, ti) in self.plus_text:
+                continue
             t = self.text_over.get((pid, ti), t)
             # placed by the rule (outward, TEXT_NEAR_GAP, folded, aligned toward the atom): a "near" name
             ruled = 'xy' not in t and not t.get('from_xy') and any(ch.isalnum() for ch in plain(t['text']))
@@ -3143,6 +3146,32 @@ class Layout(object):
                 if o != keep and o in self.xy and self.bbox([o])[0] >= start - 1e-9:
                     self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
 
+    def free_plus(self, p):
+        """A free "+" text of a panel (xy or near) standing between two of its species becomes a plus pair (left, right
+        species keys), so that the layout places the sign and the species as for "plus"."""
+        from specutil import plain_text as plain
+        out = []
+        sids = ['%s.%s' % (p['id'], k) for k in p['species'] if '%s.%s' % (p['id'], k) in self.xy]
+        for ti, t in enumerate(p['texts']):
+            t = self.text_over.get((p['id'], ti), t)
+            if plain(t['text']).strip() != '+':
+                continue
+            if 'xy' in t:
+                x = t['xy'][0]
+            elif t.get('near') and t['near'].get('sid') in self.xy:
+                apt = self.xy[t['near']['sid']][t['near']['atom']]
+                x = add(apt, vec(float(t.get('dir') or 0.0)), float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP)[0]
+            else:
+                continue
+            boxes = {sid: self.bbox([sid]) for sid in sids}
+            left = [sid for sid in sids if boxes[sid][2] <= x]
+            right = [sid for sid in sids if boxes[sid][0] >= x]
+            if left and right:
+                a = max(left, key=lambda sid: boxes[sid][2])
+                b = min(right, key=lambda sid: boxes[sid][0])
+                out.append((ti, a.split('.', 1)[1], b.split('.', 1)[1]))
+        return out
+
     def plus_pairs(self, p):
         """The species pairs of a panel's plus, each as (left, right): as written ("a + b"), or the other way round
         where the second already stands left of the first at a height the first reaches."""
@@ -3167,12 +3196,17 @@ class Layout(object):
                 dy = (ba[1] + ba[3] - bb[1] - bb[3]) / 2.0
                 self.xy[b] = {m: (x + max(0.0, short), y + dy) for m, (x, y) in self.xy[b].items()}
                 continue
-            if short <= 1e-9:
-                continue
-            for key in p['species']:
-                o = '%s.%s' % (p['id'], key)
-                if o != a and self.bbox([o])[0] >= bb[0] - 1e-9:
-                    self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
+            if short > 1e-9:
+                for key in p['species']:
+                    o = '%s.%s' % (p['id'], key)
+                    if o != a and self.bbox([o])[0] >= bb[0] - 1e-9:
+                        self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
+            # the shorter species of the pair stands at the middle height of the taller one (the sign between them)
+            ba, bb = self.bbox([a]), self.bbox([b])
+            low, high = (b, a) if bb[3] - bb[1] <= ba[3] - ba[1] else (a, b)
+            bl, bh = self.bbox([low]), self.bbox([high])
+            dy = (bh[1] + bh[3] - bl[1] - bl[3]) / 2.0
+            self.xy[low] = {m: (x, y + dy) for m, (x, y) in self.xy[low].items()}
 
     def wrap_rows(self, order, pboxes, need, title_gap):
         """Rows for panels the input did not arrange: one row when it fits ROW_WIDTH_PT, else the fewest rows of two or
@@ -3215,6 +3249,9 @@ class Layout(object):
         size = self.style['font_size_pt']
         pboxes, ptexts = {}, {}
         for p in self.panels:
+            for ti, a, b in self.free_plus(p):
+                self.plus_text.add((p['id'], ti))
+                p['plus'] = list(p.get('plus', [])) + [[a, b]]
             self.plus_room(p)
             self.name_room(p)
             sids = ['%s.%s' % (p['id'], k) for k in p['species']]
@@ -3300,7 +3337,20 @@ class Layout(object):
                 sb = self.bbox(['%s.%s' % (q, k) for k in pp['species']]) if pp['species'] else pboxes[q]
                 return self.panel_middle(q, pboxes[q]), sb[3] - sb[1]
             line = smid(max(row, key=lambda q: smid(q)[1]))[0]
-            drop = {p: line - smid(p)[0] for p in row}
+            drop = {}
+            # a panel sharing a species with the panel before it in the row (the same key, atoms of the same maps)
+            # puts those atoms at the height they have there, so the same compound runs level along the row
+            for ci, q in enumerate(row):
+                if ci > 0:
+                    prev = row[ci - 1]
+                    shared = [(self.xy['%s.%s' % (prev, k)][m][1], self.xy['%s.%s' % (q, k)][m][1])
+                              for k in self.panels[self.pidx[q]]['species']
+                              if '%s.%s' % (prev, k) in self.xy and '%s.%s' % (q, k) in self.xy
+                              for m in self.xy['%s.%s' % (q, k)] if m in self.xy['%s.%s' % (prev, k)]]
+                    if shared:
+                        drop[q] = drop[prev] + sum(a - b for a, b in shared) / len(shared)
+                        continue
+                drop[q] = line - smid(q)[0]
             bottom = max(pboxes[p][3] + drop[p] for p in row)
             top = min(pboxes[p][1] + drop[p] for p in row)
             dy = 0.0 if ri == 0 else y_cursor - top
