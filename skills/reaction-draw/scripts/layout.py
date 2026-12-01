@@ -19,7 +19,7 @@ ARROW_GAP = 0.75            # space between a reaction arrow and the drawings on
 ARROW_MIN = 3.0             # shortest reaction arrow
 PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
-TITLE_GAP = 0.55            # from the lowest drawing of a row to the middle of its titles (about 4 pt of white above them)
+TITLE_GAP = 0.8             # from the lowest drawing of a row to the middle of its titles (about 7.5 pt of white above them)
 TITLE_DROP_MIN = 0.25       # a panel whose bottom is higher than its row's by more than this (bond lengths) moves down to it
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
@@ -52,6 +52,7 @@ LINE_CLEAR = 0.5            # ... between a letter and a dotted line, when a cha
                             # (Layout.fit_intra_hbonds)
 RESETTLE_MOVE = 1.0         # bonds: the most another molecule may move when the panel then settles again (Layout._run)
 CAP = 0.716                 # cap height of Arial per em
+DESCENT = 0.21              # depth of Arial's descenders (g, j, p, q, y) per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
 SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
 LINE_SHOW, LINE_DOT = 0.6, 0.25   # two-label bonds (bonds): the page lengthens one until LINE_SHOW of line shows when an
@@ -3090,6 +3091,19 @@ class Layout(object):
         return [self.label_box(sid, m, ex, name=True) for m in ex
                 if m in mol.idx and specutil.atom_kind(self.sp[sid], mol.atoms[mol.idx[m]]) == 'residue']
 
+    def residue_names_with_descent(self, sid):
+        """The atoms of a placed species whose label has a descender (Asp102, Gly193, Pep, Lys)."""
+        import specutil
+        mol = self.mol[sid]
+        ex = self.expanded(sid, self.xy[sid])
+        out = []
+        for m in ex:
+            if m in mol.idx:
+                text = specutil.plain_text(specutil.label_text(self.sp[sid], mol.atoms[mol.idx[m]], ex) or '')
+                if re.search('[gjpqy]', text):
+                    out.append(m)
+        return out
+
     def name_room(self, p):
         """Residue names of two molecules at one height keep TEXT_APART between them: the right molecule, and every
         molecule whose box starts at or right of it, move right."""
@@ -3196,8 +3210,25 @@ class Layout(object):
             sids = ['%s.%s' % (p['id'], k) for k in p['species']]
             box = self.bbox(sids) if sids else (0.0, -0.5, 2.0, 0.5)
             ptexts[p['id']] = self.place_texts(p['id'])
+            # an "xy" text wholly below the structures of a titled panel is a note to the title: it goes on a line
+            # under the title, centered with it (placed with the titles), so the title stays just under the structures
+            for t in ptexts[p['id']]:
+                if p.get('title') and sids and not t.get('near') and t['text'] != '+' and t['box'][1] > box[3]:
+                    t['under_title'] = True
             for t in ptexts[p['id']]:                 # the panel's box holds its texts too
+                if t.get('under_title'):
+                    continue
                 box = (min(box[0], t['box'][0]), min(box[1], t['box'][1]), max(box[2], t['box'][2]), max(box[3], t['box'][3]))
+            # the box reaches down to the descenders (g, j, p, q, y) of its lowest names and texts, so that the
+            # title keeps its white under them
+            from specutil import plain_text as _plain
+            desc = DESCENT * size / bpt
+            low = [self.label_box(sid, m, self.expanded(sid, self.xy[sid]), name=True)
+                   for sid in sids for m in self.residue_names_with_descent(sid)]
+            low += [t['box'] for t in ptexts[p['id']] if not t.get('under_title')
+                    and re.search('[gjpqy]', _plain(t['text']).split('\n')[-1])]
+            for b in low:
+                box = (box[0], box[1], box[2], max(box[3], b[3] + desc))
             pboxes[p['id']] = box
             for frame in p['boxes']:
                 if frame.get('ts'):
@@ -3278,19 +3309,46 @@ class Layout(object):
             # A vertical arrow needs its full length below the title and above the next panel.
             column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
             row_gap = max([ROW_GAP] + [L + 0.6 for L in column_lengths])
-            y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap
+            notes = [TEXT_LINE * t['size'] / bpt for q in row for t in ptexts[q] if t.get('under_title')]
+            y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap + max(notes or [0.0])
         # titles: one height per row, centered under each panel's structures
         titles = {}
         for ri, row in enumerate(rows):
             ty = row_boxes[ri][1] + TITLE_GAP
             for pid in row:
                 titles[pid] = (title_cx(pid) + offsets[pid][0], ty)
+                for t in ptexts[pid]:             # a note to the title: the line under it, centered with it
+                    if t.get('under_title'):
+                        w = t['box'][2] - t['box'][0]
+                        h = t['box'][3] - t['box'][1]
+                        cx = title_cx(pid)
+                        cy = ty - offsets[pid][1] + TEXT_LINE * max(title_pt, t['size']) / bpt
+                        t.update(x=cx, y=cy, align='center', box=(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0))
         # move everything into the figure frame
         xy_out = {}
         for sid, xy in self.xy.items():
             ox, oy = offsets[self.sp[sid]['panel']]
             xy_out[sid] = {m: (x + ox, y + oy) for m, (x, y) in xy.items()}
-        # reaction arrows
+        # reaction arrows: a straight arrow between two panels of a row stands at the middle height of the structures
+        # before and after it taken as one (all the species of both panels); an arrow coming into a row from the row
+        # before it stands as high as the arrow leaving its panel in the row (else at the middle of its structures)
+        def sbox(pid):
+            p = self.panels[self.pidx[pid]]
+            ab = self.bbox(['%s.%s' % (pid, k) for k in p['species']]) if p['species'] else pboxes[pid]
+            return ab[1] + offsets[pid][1], ab[3] + offsets[pid][1]
+
+        def pair_y(a, b):
+            (a1, a2), (b1, b2) = sbox(a), sbox(b)
+            return (min(a1, b1) + max(a2, b2)) / 2.0
+
+        def into_row_y(b):
+            for r2 in arrows:
+                c, d = r2['from'], r2['to']
+                if b in (c, d) and row_of[c] == row_of[d] and abs(col_of[c] - col_of[d]) == 1 \
+                        and (c, d) not in column_arrows and not ('from_pt' in r2 and 'to_pt' in r2):
+                    return pair_y(c, d)
+            y1, y2 = sbox(b)
+            return (y1 + y2) / 2.0
         rarrows = []
         for r in arrows:
             a, b = r['from'], r['to']
@@ -3303,6 +3361,16 @@ class Layout(object):
                 # not one panel's anchor: the anchor can move when the reacting part changes between rows.
                 x = (max(ba[0], bb[0]) + min(ba[2], bb[2])) / 2.0
                 upper, lower_box = (a, bb) if row_of[a] < row_of[b] else (b, ba)
+                # it starts just under the upper panel's title, so it runs beside the title (TITLE_SEP / 2 from its
+                # ends) when the common x range has room there, the nearer side first
+                span = title_span(upper)
+                if span is not None:
+                    lo_t, hi_t = span[0] + offsets[upper][0] - TITLE_SEP / 2.0, span[1] + offsets[upper][0] + TITLE_SEP / 2.0
+                    lo_c, hi_c = max(ba[0], bb[0]), min(ba[2], bb[2])
+                    if lo_t < x < hi_t:
+                        sides = sorted([c for c in (lo_t, hi_t) if lo_c <= c <= hi_c], key=lambda c: abs(c - x))
+                        if sides:
+                            x = sides[0]
                 y1, y2 = titles[upper][1] + 0.6, lower_box[1] - 0.5
                 if row_of[a] > row_of[b]:
                     y1, y2 = y2, y1
@@ -3313,16 +3381,16 @@ class Layout(object):
                                        xy_out[r[k]['sid']][r[k]['atom']][1] + r[k]['dxy'][1]) for k in ('from_pt', 'to_pt')]
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[b] == col_of[a] + 1:
-                y = (self.anchor_midline(a) + oya + self.anchor_midline(b) + oyb) / 2.0
+                y = pair_y(a, b)
                 x1 = ba[2] + ARROW_GAP
                 x2 = bb[0] - ARROW_GAP
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y, 'x2': x2, 'y2': y, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[a] == col_of[b] + 1:
-                y = (self.anchor_midline(a) + oya + self.anchor_midline(b) + oyb) / 2.0
+                y = pair_y(a, b)
                 rarrows.append({'kind': r['kind'], 'x1': ba[0] - ARROW_GAP, 'y1': y, 'x2': bb[2] + ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
             else:
-                y = self.anchor_midline(b) + oyb
+                y = into_row_y(b)
                 rarrows.append({'kind': r['kind'], 'x1': bb[0] - ARROW_GAP - L, 'y1': y, 'x2': bb[0] - ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
         for ra, r in zip(rarrows, arrows):                # one drawn arrow per asked arrow, in order
