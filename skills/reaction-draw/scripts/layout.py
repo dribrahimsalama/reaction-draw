@@ -2949,6 +2949,17 @@ class Layout(object):
             if moved:
                 self.notes.append('panel %s: IUPAC dotted-bond span moved whole species %s' % (panel['id'], ', '.join(moved)))
 
+    def panel_middle(self, pid, fallback):
+        """The middle height of a panel's structures: the middle of the box of the species its curved arrows start or
+        end on (all its species when it has no curved arrow)."""
+        from layout_repair import _ends
+        p = self.panels[self.pidx[pid]]
+        mine = {'%s.%s' % (pid, k) for k in p['species']}
+        used = {e.get('sid') for ar in p.get('arrows', []) for e in [ar['from']] + list(_ends(ar['to']))} & mine
+        sids = sorted(used) if used else ['%s.%s' % (pid, k) for k in p['species']]
+        b = self.bbox(sids) if sids else fallback
+        return (b[1] + b[3]) / 2.0
+
     def anchor_midline(self, pid):
         keys = self.panels[self.pidx[pid]]['species']
         if not keys:
@@ -3287,7 +3298,7 @@ class Layout(object):
             def smid(q):
                 pp = self.panels[self.pidx[q]]
                 sb = self.bbox(['%s.%s' % (q, k) for k in pp['species']]) if pp['species'] else pboxes[q]
-                return (sb[1] + sb[3]) / 2.0, sb[3] - sb[1]
+                return self.panel_middle(q, pboxes[q]), sb[3] - sb[1]
             line = smid(max(row, key=lambda q: smid(q)[1]))[0]
             drop = {p: line - smid(p)[0] for p in row}
             bottom = max(pboxes[p][3] + drop[p] for p in row)
@@ -3337,8 +3348,7 @@ class Layout(object):
         # the mean of the middle heights of the row's panels (the species of a panel taken as one)
         def mid(pid):
             p = self.panels[self.pidx[pid]]
-            ab = self.bbox(['%s.%s' % (pid, k) for k in p['species']]) if p['species'] else pboxes[pid]
-            return (ab[1] + ab[3]) / 2.0 + offsets[pid][1]
+            return self.panel_middle(pid, pboxes[pid]) + offsets[pid][1]
         row_y = {ri: sum(mid(q) for q in row) / len(row) for ri, row in enumerate(rows)}
         rarrows = []
         for r in arrows:
