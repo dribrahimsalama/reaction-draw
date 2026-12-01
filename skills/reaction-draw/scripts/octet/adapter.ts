@@ -225,42 +225,47 @@ function fontCheck(ctx: Ctx) {
 };
 const atomPxOf = (mol: any): Pt[] => mol.atoms.map((a: any) => [a.location[0] * L, -a.location[1] * L] as Pt);
 const fittedArrows = (mol: any, ctx: Ctx) => fitArrows(mol, L, (c: any) => Math.max(...c.text.split('\n').map((t: string, j: number) => ctx.capWidth(t, c, j))), ctx.pt);
-// A fishhook's half head is twice as wide as Octet's curved-arrow head (length 8, centre 7, width 2): a one-sided head of
-// width 2 lies almost on the line and does not read as a barb.
-const FISHHOOK_HEAD = {length: 8, centre: 7, width: 4};
-const fishHead = (electrons?: number) => (electrons === 1 ? {headSize: {...FISHHOOK_HEAD}} : {});
 // The drawn shapes of an arrow.  Octet runs the shaft of a half head (a fishhook) on to the tip and lays the barb beside
-// it, so the head reads as sitting on the line; here the shaft stops at the head's notch and the head takes over from
-// there: the full width of the line at the notch, narrowing to the tip on one side and the barb on the other.
+// it, so the head reads as sitting on the line, and it shrinks the head of a short unbent arrow to its length, so the
+// heads of one figure differ in size.  Here every half head has one size (FISHHOOK_HEAD, in line widths, three quarters
+// of Octet's curved-arrow head so that a short hook still shows its curve), pointing along the chord of its own length
+// as Octet's does, and the shaft stops at its notch: the head takes over there at the full width of the line, narrowing
+// to the tip on one side, with the barb on the other (the side Octet puts it).
+const FISHHOOK_HEAD = {length: 6, centre: 5.25, width: 2};
 function drawnShapes(a: any, f: any, L: number): number[][][] {
   const shapes = arrowShapes(a, f, L) as number[][][];
   const half = (a.end ?? (a.kind === 'fishhook' ? 'left' : 'full'));
   if (half !== 'left' && half !== 'right') return shapes;
-  const heads = shapes.filter((q) => q.length === 3), bars = shapes.filter((q) => q.length === 4), rest = shapes.filter((q) => q.length !== 3 && q.length !== 4);
-  if (heads.length !== 1 || !bars.length) return shapes;
-  const [T, barb, side] = heads[0] as Pt[];
-  const mid = (p: number[], q: number[]): Pt => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  // the shaft's centre line, from its bars (each a segment p-q widened by w on either side)
-  const segs = bars.map((q) => ({p: mid(q[0], q[3]), q: mid(q[1], q[2]), w: dist(q[0] as Pt, q[3] as Pt) / 2}));
-  const w = segs[segs.length - 1].w;
-  // the notch on the centre line: the side point moved back across half the line width, toward the centre line
-  const C = Math.hypot(...([0, 1].map((k) => side[k] - T[k])) as [number, number]);
-  const pts: Pt[] = [segs[0].p, ...segs.map((s) => s.q)];
-  let left = Math.sqrt(Math.max(0, C * C - w * w)), notch: Pt = pts[pts.length - 1];
-  while (pts.length > 1) {
-    const q = pts[pts.length - 1], p = pts[pts.length - 2], d = dist(p, q);
-    if (d > left) { notch = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d]; pts[pts.length - 1] = notch; break; }
-    left -= d; pts.pop(); notch = pts[pts.length - 1];
-  }
-  const out: number[][][] = [...rest];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const p = pts[i], q = pts[i + 1], d = dist(p, q);
+  const heads = shapes.filter((q) => q.length === 3);
+  if (heads.length !== 1) return shapes;
+  const path = (arrowPath(a, L) as number[][]).map((p) => [p[0], p[1]] as Pt);
+  if (path.length < 2) return shapes;
+  const hw = f.line / 2, H = FISHHOOK_HEAD.length * f.line, C = FISHHOOK_HEAD.centre * f.line, W = FISHHOOK_HEAD.width * f.line;
+  // the path shortened by `trim` at its end, and the point where it then ends
+  const cut = (pts: Pt[], trim: number): Pt[] => {
+    const out = [...pts];
+    for (let left = trim; left > 0 && out.length > 1; ) {
+      const q = out[out.length - 1], p = out[out.length - 2], d = dist(p, q);
+      if (d > left) { out[out.length - 1] = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d]; break; }
+      left -= d; out.pop();
+    }
+    return out;
+  };
+  const T = path[path.length - 1], back = cut(path, H).pop()!;
+  const dl = dist(back, T) || 1, u: Pt = [(T[0] - back[0]) / dl, (T[1] - back[1]) / dl], n: Pt = [-u[1], u[0]];
+  // the barb on the side Octet draws it
+  const ob = heads[0][1], sgn = ((ob[0] - T[0]) * n[0] + (ob[1] - T[1]) * n[1]) >= 0 ? 1 : -1;
+  const base: Pt = [T[0] - u[0] * H, T[1] - u[1] * H], notch: Pt = [T[0] - u[0] * C, T[1] - u[1] * C];
+  const shaft = cut(path, C);
+  const out: number[][][] = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  for (let k = 0; k + 1 < shaft.length; k++) {
+    const p = shaft[k], q = shaft[k + 1], d = dist(p, q);
     if (d < 1e-9) continue;
-    const n: Pt = [-(q[1] - p[1]) / d * w, (q[0] - p[0]) / d * w];
-    out.push([[p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]], [q[0] - n[0], q[1] - n[1]], [p[0] - n[0], p[1] - n[1]]]);
+    const m: Pt = [-(q[1] - p[1]) / d * hw, (q[0] - p[0]) / d * hw];
+    out.push([[p[0] + m[0], p[1] + m[1]], [q[0] + m[0], q[1] + m[1]], [q[0] - m[0], q[1] - m[1]], [p[0] - m[0], p[1] - m[1]]]);
   }
-  const other: Pt = [2 * notch[0] - side[0], 2 * notch[1] - side[1]];
-  out.push([T, barb, side, other]);
+  const end = shaft[shaft.length - 1];
+  out.push([T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W], [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw], [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]]);
   return out;
 }
 
@@ -1391,7 +1396,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const tgt = req.snk.kind === 'atom' && !(req.src.kind === 'bond' && req.src.atoms.includes(req.snk.atoms[0])) ? req.snk.atoms[0]
         : req.snk.kind === 'gap' && req.electrons !== 1 ? req.snk.atoms.find((i) => !req.src.atoms.includes(i)) : undefined;
       if (tgt === undefined || req.snk.kind === 'gap' && req.snk.atoms.filter((i) => !req.src.atoms.includes(i)).length !== 1) return false;
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000', ...fishHead(req.electrons),
+      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
         start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
       const head = (arrowShapes(arrow, f, L) as number[][][]).find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, tip) < 0.5));
@@ -1426,7 +1431,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     // a kept arrow that touches other ink or letters (its layout may have changed since it was routed), or whose head
     // lies within 3 px of other ink, is routed again
     const tightHead = (k: any): boolean => {
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000', ...fishHead(req.electrons),
+      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
         start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
       const shapes = arrowShapes(arrow, f, L) as number[][][];
@@ -1444,7 +1449,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const retained = kept && !offMiddle(req.src, kept.from) && !offMiddle(req.snk, kept.to) && !besideHead(kept) && !tightHead(kept) ? kept : undefined;
     if (retained) {
       const arrow: any = {id: 900 + done.length, kind: req.electrons === 1 ? 'fishhook' : 'curved',
-        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', ...fishHead(req.electrons), start: retained.start ?? 'none', end: retained.end ?? (req.electrons === 1 ? 'left' : 'full')};
+        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', start: retained.start ?? 'none', end: retained.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const path = arrowPath(arrow, L) as Pt[];
       const length = path.slice(1).reduce((sum, p, k) => sum + dist(p, path[k]), 0);
       done.push({req, arrow, polys: arrowShapes(arrow, f, L) as number[][][],
@@ -1646,7 +1651,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       if (bestFree && known(bendMin) > bestFree.cost + (seatField ? 100 : 0)) continue;
       for (const bend of bends) {
         if (bestFree && known(Math.abs(bend)) > bestFree.cost + (seatField ? 100 : 0)) continue;
-        const a: any = {id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: '#000000', ...fishHead(req.electrons)};
+        const a: any = {id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: '#000000'};
         if (kind === 'curved') { a.start = 'none'; a.end = 'full'; }
         const path = arrowPath(a, L) as Pt[];
         let len = 0; for (let k = 1; k < path.length; k++) len += dist(path[k - 1], path[k]);

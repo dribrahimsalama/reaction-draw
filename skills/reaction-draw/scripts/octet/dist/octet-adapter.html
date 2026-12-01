@@ -9173,41 +9173,43 @@ window.checkEnvironment = () => {
 };
 var atomPxOf = (mol) => mol.atoms.map((a) => [a.location[0] * L, -a.location[1] * L]);
 var fittedArrows = (mol, ctx) => fitArrows(mol, L, (c) => Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
-var FISHHOOK_HEAD = { length: 8, centre: 7, width: 4 };
-var fishHead = (electrons) => electrons === 1 ? { headSize: { ...FISHHOOK_HEAD } } : {};
+var FISHHOOK_HEAD = { length: 6, centre: 5.25, width: 2 };
 function drawnShapes(a, f, L2) {
   const shapes = arrowShapes(a, f, L2);
   const half = a.end ?? (a.kind === "fishhook" ? "left" : "full");
   if (half !== "left" && half !== "right") return shapes;
-  const heads = shapes.filter((q) => q.length === 3), bars = shapes.filter((q) => q.length === 4), rest = shapes.filter((q) => q.length !== 3 && q.length !== 4);
-  if (heads.length !== 1 || !bars.length) return shapes;
-  const [T, barb, side] = heads[0];
-  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  const segs = bars.map((q) => ({ p: mid(q[0], q[3]), q: mid(q[1], q[2]), w: dist(q[0], q[3]) / 2 }));
-  const w = segs[segs.length - 1].w;
-  const C = Math.hypot(...[0, 1].map((k) => side[k] - T[k]));
-  const pts = [segs[0].p, ...segs.map((s) => s.q)];
-  let left = Math.sqrt(Math.max(0, C * C - w * w)), notch = pts[pts.length - 1];
-  while (pts.length > 1) {
-    const q = pts[pts.length - 1], p = pts[pts.length - 2], d = dist(p, q);
-    if (d > left) {
-      notch = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d];
-      pts[pts.length - 1] = notch;
-      break;
+  const heads = shapes.filter((q) => q.length === 3);
+  if (heads.length !== 1) return shapes;
+  const path = arrowPath(a, L2).map((p) => [p[0], p[1]]);
+  if (path.length < 2) return shapes;
+  const hw = f.line / 2, H = FISHHOOK_HEAD.length * f.line, C = FISHHOOK_HEAD.centre * f.line, W = FISHHOOK_HEAD.width * f.line;
+  const cut = (pts, trim) => {
+    const out2 = [...pts];
+    for (let left = trim; left > 0 && out2.length > 1; ) {
+      const q = out2[out2.length - 1], p = out2[out2.length - 2], d = dist(p, q);
+      if (d > left) {
+        out2[out2.length - 1] = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d];
+        break;
+      }
+      left -= d;
+      out2.pop();
     }
-    left -= d;
-    pts.pop();
-    notch = pts[pts.length - 1];
-  }
-  const out = [...rest];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const p = pts[i], q = pts[i + 1], d = dist(p, q);
+    return out2;
+  };
+  const T = path[path.length - 1], back2 = cut(path, H).pop();
+  const dl = dist(back2, T) || 1, u = [(T[0] - back2[0]) / dl, (T[1] - back2[1]) / dl], n = [-u[1], u[0]];
+  const ob = heads[0][1], sgn = (ob[0] - T[0]) * n[0] + (ob[1] - T[1]) * n[1] >= 0 ? 1 : -1;
+  const base = [T[0] - u[0] * H, T[1] - u[1] * H], notch = [T[0] - u[0] * C, T[1] - u[1] * C];
+  const shaft = cut(path, C);
+  const out = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  for (let k = 0; k + 1 < shaft.length; k++) {
+    const p = shaft[k], q = shaft[k + 1], d = dist(p, q);
     if (d < 1e-9) continue;
-    const n = [-(q[1] - p[1]) / d * w, (q[0] - p[0]) / d * w];
-    out.push([[p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]], [q[0] - n[0], q[1] - n[1]], [p[0] - n[0], p[1] - n[1]]]);
+    const m = [-(q[1] - p[1]) / d * hw, (q[0] - p[0]) / d * hw];
+    out.push([[p[0] + m[0], p[1] + m[1]], [q[0] + m[0], q[1] + m[1]], [q[0] - m[0], q[1] - m[1]], [p[0] - m[0], p[1] - m[1]]]);
   }
-  const other = [2 * notch[0] - side[0], 2 * notch[1] - side[1]];
-  out.push([T, barb, side, other]);
+  const end = shaft[shaft.length - 1];
+  out.push([T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W], [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw], [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]]);
   return out;
 }
 var placed = (mol, d, ctx, arrows) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
@@ -10299,7 +10301,6 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: k.to,
         bend: k.bend,
         colour: "#000000",
-        ...fishHead(req.electrons),
         start: k.start ?? "none",
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10345,7 +10346,6 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: k.to,
         bend: k.bend,
         colour: "#000000",
-        ...fishHead(req.electrons),
         start: k.start ?? "none",
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10373,7 +10373,6 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: retained.to,
         bend: retained.bend,
         colour: "#000000",
-        ...fishHead(req.electrons),
         start: retained.start ?? "none",
         end: retained.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10561,7 +10560,7 @@ function routeArrows(mol, ctx, job, seats = []) {
           if (bestFree && known(bendMin) > bestFree.cost + (seatField ? 100 : 0)) continue;
           for (const bend of bends) {
             if (bestFree && known(Math.abs(bend)) > bestFree.cost + (seatField ? 100 : 0)) continue;
-            const a = { id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: "#000000", ...fishHead(req.electrons) };
+            const a = { id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: "#000000" };
             if (kind === "curved") {
               a.start = "none";
               a.end = "full";
