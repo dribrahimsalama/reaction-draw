@@ -9173,6 +9173,8 @@ window.checkEnvironment = () => {
 };
 var atomPxOf = (mol) => mol.atoms.map((a) => [a.location[0] * L, -a.location[1] * L]);
 var fittedArrows = (mol, ctx) => fitArrows(mol, L, (c) => Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
+var FISHHOOK_HEAD = { length: 8, centre: 7, width: 4 };
+var fishHead = (electrons) => electrons === 1 ? { headSize: { ...FISHHOOK_HEAD } } : {};
 var placed = (mol, d, ctx, arrows) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 var obstacleCaps = (mol, caps, job) => {
   const skip = /* @__PURE__ */ new Set([
@@ -10262,6 +10264,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: k.to,
         bend: k.bend,
         colour: "#000000",
+        ...fishHead(req.electrons),
         start: k.start ?? "none",
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10307,6 +10310,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: k.to,
         bend: k.bend,
         colour: "#000000",
+        ...fishHead(req.electrons),
         start: k.start ?? "none",
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10334,6 +10338,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: retained.to,
         bend: retained.bend,
         colour: "#000000",
+        ...fishHead(req.electrons),
         start: retained.start ?? "none",
         end: retained.end ?? (req.electrons === 1 ? "left" : "full")
       };
@@ -10521,7 +10526,7 @@ function routeArrows(mol, ctx, job, seats = []) {
           if (bestFree && known(bendMin) > bestFree.cost + (seatField ? 100 : 0)) continue;
           for (const bend of bends) {
             if (bestFree && known(Math.abs(bend)) > bestFree.cost + (seatField ? 100 : 0)) continue;
-            const a = { id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: "#000000" };
+            const a = { id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: "#000000", ...fishHead(req.electrons) };
             if (kind === "curved") {
               a.start = "none";
               a.end = "full";

@@ -225,6 +225,10 @@ function fontCheck(ctx: Ctx) {
 };
 const atomPxOf = (mol: any): Pt[] => mol.atoms.map((a: any) => [a.location[0] * L, -a.location[1] * L] as Pt);
 const fittedArrows = (mol: any, ctx: Ctx) => fitArrows(mol, L, (c: any) => Math.max(...c.text.split('\n').map((t: string, j: number) => ctx.capWidth(t, c, j))), ctx.pt);
+// A fishhook's half head is twice as wide as Octet's curved-arrow head (length 8, centre 7, width 2): a one-sided head of
+// width 2 lies almost on the line and does not read as a barb.
+const FISHHOOK_HEAD = {length: 8, centre: 7, width: 4};
+const fishHead = (electrons?: number) => (electrons === 1 ? {headSize: {...FISHHOOK_HEAD}} : {});
 const placed = (mol: any, d: any, ctx: Ctx, arrows: any[]) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 // Captions that are obstacles while things are placed: not the atom numbers (placed last) and not the titles that are
 // still waiting for their place (they sit at the origin until then).
@@ -1352,7 +1356,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const tgt = req.snk.kind === 'atom' && !(req.src.kind === 'bond' && req.src.atoms.includes(req.snk.atoms[0])) ? req.snk.atoms[0]
         : req.snk.kind === 'gap' && req.electrons !== 1 ? req.snk.atoms.find((i) => !req.src.atoms.includes(i)) : undefined;
       if (tgt === undefined || req.snk.kind === 'gap' && req.snk.atoms.filter((i) => !req.src.atoms.includes(i)).length !== 1) return false;
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
+      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000', ...fishHead(req.electrons),
         start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
       const head = (arrowShapes(arrow, f, L) as number[][][]).find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, tip) < 0.5));
@@ -1387,7 +1391,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     // a kept arrow that touches other ink or letters (its layout may have changed since it was routed), or whose head
     // lies within 3 px of other ink, is routed again
     const tightHead = (k: any): boolean => {
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
+      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000', ...fishHead(req.electrons),
         start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
       const shapes = arrowShapes(arrow, f, L) as number[][][];
@@ -1405,7 +1409,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const retained = kept && !offMiddle(req.src, kept.from) && !offMiddle(req.snk, kept.to) && !besideHead(kept) && !tightHead(kept) ? kept : undefined;
     if (retained) {
       const arrow: any = {id: 900 + done.length, kind: req.electrons === 1 ? 'fishhook' : 'curved',
-        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', start: retained.start ?? 'none', end: retained.end ?? (req.electrons === 1 ? 'left' : 'full')};
+        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', ...fishHead(req.electrons), start: retained.start ?? 'none', end: retained.end ?? (req.electrons === 1 ? 'left' : 'full')};
       const path = arrowPath(arrow, L) as Pt[];
       const length = path.slice(1).reduce((sum, p, k) => sum + dist(p, path[k]), 0);
       done.push({req, arrow, polys: arrowShapes(arrow, f, L) as number[][][],
@@ -1607,7 +1611,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       if (bestFree && known(bendMin) > bestFree.cost + (seatField ? 100 : 0)) continue;
       for (const bend of bends) {
         if (bestFree && known(Math.abs(bend)) > bestFree.cost + (seatField ? 100 : 0)) continue;
-        const a: any = {id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: '#000000'};
+        const a: any = {id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: '#000000', ...fishHead(req.electrons)};
         if (kind === 'curved') { a.start = 'none'; a.end = 'full'; }
         const path = arrowPath(a, L) as Pt[];
         let len = 0; for (let k = 1; k < path.length; k++) len += dist(path[k - 1], path[k]);
