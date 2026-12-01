@@ -9175,6 +9175,41 @@ var atomPxOf = (mol) => mol.atoms.map((a) => [a.location[0] * L, -a.location[1] 
 var fittedArrows = (mol, ctx) => fitArrows(mol, L, (c) => Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
 var FISHHOOK_HEAD = { length: 8, centre: 7, width: 4 };
 var fishHead = (electrons) => electrons === 1 ? { headSize: { ...FISHHOOK_HEAD } } : {};
+function drawnShapes(a, f, L2) {
+  const shapes = arrowShapes(a, f, L2);
+  const half = a.end ?? (a.kind === "fishhook" ? "left" : "full");
+  if (half !== "left" && half !== "right") return shapes;
+  const heads = shapes.filter((q) => q.length === 3), bars = shapes.filter((q) => q.length === 4), rest = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  if (heads.length !== 1 || !bars.length) return shapes;
+  const [T, barb, side] = heads[0];
+  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const segs = bars.map((q) => ({ p: mid(q[0], q[3]), q: mid(q[1], q[2]), w: dist(q[0], q[3]) / 2 }));
+  const w = segs[segs.length - 1].w;
+  const C = Math.hypot(...[0, 1].map((k) => side[k] - T[k]));
+  const pts = [segs[0].p, ...segs.map((s) => s.q)];
+  let left = Math.sqrt(Math.max(0, C * C - w * w)), notch = pts[pts.length - 1];
+  while (pts.length > 1) {
+    const q = pts[pts.length - 1], p = pts[pts.length - 2], d = dist(p, q);
+    if (d > left) {
+      notch = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d];
+      pts[pts.length - 1] = notch;
+      break;
+    }
+    left -= d;
+    pts.pop();
+    notch = pts[pts.length - 1];
+  }
+  const out = [...rest];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1], d = dist(p, q);
+    if (d < 1e-9) continue;
+    const n = [-(q[1] - p[1]) / d * w, (q[0] - p[0]) / d * w];
+    out.push([[p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]], [q[0] - n[0], q[1] - n[1]], [p[0] - n[0], p[1] - n[1]]]);
+  }
+  const other = [2 * notch[0] - side[0], 2 * notch[1] - side[1]];
+  out.push([T, barb, side, other]);
+  return out;
+}
 var placed = (mol, d, ctx, arrows) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 var obstacleCaps = (mol, caps, job) => {
   const skip = /* @__PURE__ */ new Set([
@@ -11132,7 +11167,7 @@ function paint(mol, ctx) {
   }
   d.labels.forEach((l) => node("text", { x: l.x, y: l.y, transform: labelTurn(l), "font-family": fontStack(l.font ?? style.labelFont), "font-size": l.size, "font-weight": l.bold ? "bold" : void 0, "font-style": l.italic ? "italic" : void 0, fill: l.colour ?? "#000000" }, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((a) => a.kind === "delocalization").flatMap((a) => a.indices));
-  arrows.forEach((a, i) => node("path", { d: toPath(arrowShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
+  arrows.forEach((a, i) => node("path", { d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c) => [c.id, c]));
   for (const c of caps) {

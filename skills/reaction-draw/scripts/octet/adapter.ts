@@ -229,6 +229,41 @@ const fittedArrows = (mol: any, ctx: Ctx) => fitArrows(mol, L, (c: any) => Math.
 // width 2 lies almost on the line and does not read as a barb.
 const FISHHOOK_HEAD = {length: 8, centre: 7, width: 4};
 const fishHead = (electrons?: number) => (electrons === 1 ? {headSize: {...FISHHOOK_HEAD}} : {});
+// The drawn shapes of an arrow.  Octet runs the shaft of a half head (a fishhook) on to the tip and lays the barb beside
+// it, so the head reads as sitting on the line; here the shaft stops at the head's notch and the head takes over from
+// there: the full width of the line at the notch, narrowing to the tip on one side and the barb on the other.
+function drawnShapes(a: any, f: any, L: number): number[][][] {
+  const shapes = arrowShapes(a, f, L) as number[][][];
+  const half = (a.end ?? (a.kind === 'fishhook' ? 'left' : 'full'));
+  if (half !== 'left' && half !== 'right') return shapes;
+  const heads = shapes.filter((q) => q.length === 3), bars = shapes.filter((q) => q.length === 4), rest = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  if (heads.length !== 1 || !bars.length) return shapes;
+  const [T, barb, side] = heads[0] as Pt[];
+  const mid = (p: number[], q: number[]): Pt => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  // the shaft's centre line, from its bars (each a segment p-q widened by w on either side)
+  const segs = bars.map((q) => ({p: mid(q[0], q[3]), q: mid(q[1], q[2]), w: dist(q[0] as Pt, q[3] as Pt) / 2}));
+  const w = segs[segs.length - 1].w;
+  // the notch on the centre line: the side point moved back across half the line width, toward the centre line
+  const C = Math.hypot(...([0, 1].map((k) => side[k] - T[k])) as [number, number]);
+  const pts: Pt[] = [segs[0].p, ...segs.map((s) => s.q)];
+  let left = Math.sqrt(Math.max(0, C * C - w * w)), notch: Pt = pts[pts.length - 1];
+  while (pts.length > 1) {
+    const q = pts[pts.length - 1], p = pts[pts.length - 2], d = dist(p, q);
+    if (d > left) { notch = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d]; pts[pts.length - 1] = notch; break; }
+    left -= d; pts.pop(); notch = pts[pts.length - 1];
+  }
+  const out: number[][][] = [...rest];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1], d = dist(p, q);
+    if (d < 1e-9) continue;
+    const n: Pt = [-(q[1] - p[1]) / d * w, (q[0] - p[0]) / d * w];
+    out.push([[p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]], [q[0] - n[0], q[1] - n[1]], [p[0] - n[0], p[1] - n[1]]]);
+  }
+  const other: Pt = [2 * notch[0] - side[0], 2 * notch[1] - side[1]];
+  out.push([T, barb, side, other]);
+  return out;
+}
+
 const placed = (mol: any, d: any, ctx: Ctx, arrows: any[]) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 // Captions that are obstacles while things are placed: not the atom numbers (placed last) and not the titles that are
 // still waiting for their place (they sit at the origin until then).
@@ -2217,7 +2252,7 @@ function paint(mol: any, ctx: Ctx) {
   for (const [key, polys] of groups) { const [role, color] = key.split('|'); node('path', {d: toPath(polys), fill: color, id: id(role)}, g); }
   d.labels.forEach((l: any) => node('text', {x: l.x, y: l.y, transform: labelTurn(l), 'font-family': fontStack(l.font ?? style.labelFont), 'font-size': l.size, 'font-weight': l.bold ? 'bold' : undefined, 'font-style': l.italic ? 'italic' : undefined, fill: l.colour ?? '#000000'}, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a: any) => a.keyword === 'figure-arrow-groups').flatMap((a: any) => JSON.parse(a.content)).filter((a: any) => a.kind === 'delocalization').flatMap((a: any) => a.indices));
-  arrows.forEach((a: any, i: number) => node('path', {d: toPath(arrowShapes(a, f, L)), fill: a.colour ?? '#000000', id: delocalized.has(i) ? id('bond') : `role-arrow-${i}`}, g));
+  arrows.forEach((a: any, i: number) => node('path', {d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? '#000000', id: delocalized.has(i) ? id('bond') : `role-arrow-${i}`}, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c: any) => [c.id, c]));
   for (const c of caps) {
