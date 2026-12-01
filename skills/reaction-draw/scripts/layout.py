@@ -33,7 +33,16 @@ TURN_LABELED = False        # True: a labeled chain atom (an imine NH) beside a 
 HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
 HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG
                             # of the atom's open side, from the molecule's other bonds, letters and charge circles
-TEXT_NEAR_GAP = 0.8         # default distance of a "near" text: from the atom to the near edge of the text
+TEXT_NEAR_GAP = 0.8         # distance of a "near" text: from the atom to the near edge of the text
+TEXT_NEAR_CLOSE = 0.5       # a closer distance a "near" name also tries, after TEXT_NEAR_GAP (a residue name beside its
+                            # crowded alpha carbon)
+TEXT_MISREAD = 0.5          # a "near" name this much nearer (bond lengths) another atom's letters than its own atom is
+                            # avoided, as it reads as that atom's name
+TEXT_FOLD = 3.0             # a "near" text wider than this (bond lengths) may be folded into two lines at the space
+                            # nearest its middle (fold_text), when that places it better than one line
+TEXT_FOLD_SLACK = 1          # two lines win over one only when they stand more than this many steps (15 degrees or a
+                            # distance) nearer the asked place, or freer
+TEXT_LINE = 1.2             # baseline to baseline of a text's lines, per em (Octet's caption LINE)
 TEXT_APART = 0.8            # white space kept between two names of different molecules (texts, residue names), so
                             # that each reads as its own molecule's (check_rules.TEXT_APART_BONDS is the failing limit)
 FORM_FOLD = 2.5             # a bond formed inside one molecule whose atoms stand farther apart (bond lengths) is folded
@@ -126,6 +135,17 @@ def near_candidates(direction, d):
         d0 = float(direction)
         dirs = [d0] + [(d0 + s * k) % 360.0 for k in (30, 60, 90, 120, 150) for s in (1, -1)] + [(d0 + 180.0) % 360.0]
     return dirs, [d, d + 0.4, d + 0.8, d + 1.2]
+
+
+def fold_text(text, size_pt, bond_pt):
+    """A text wider than TEXT_FOLD in two lines, broken at the space nearest its middle (never inside a {...} markup)."""
+    from specutil import plain_text as plain
+    total = text_width(plain(text), size_pt, bond_pt)
+    spaces = [i for i, ch in enumerate(text) if ch == ' ' and text[:i].count('{') == text[:i].count('}')]
+    if '\n' in text or total <= TEXT_FOLD or not spaces:
+        return text
+    i = min(spaces, key=lambda i: abs(text_width(plain(text[:i]), size_pt, bond_pt) - total / 2.0))
+    return text[:i] + '\n' + text[i + 1:]
 
 
 def rigid_fit(old, new):
@@ -1725,7 +1745,7 @@ class Layout(object):
             if sid in gone:
                 d = dist(p, t['xy'])
                 self.text_over[(pid, i)] = dict({k: v for k, v in t.items() if k != 'xy'}, near={'sid': sid, 'atom': m},
-                                                dir=ang(t['xy'][0] - p[0], t['xy'][1] - p[1]) if d > 1e-6 else None,
+                                                from_xy=True, dir=ang(t['xy'][0] - p[0], t['xy'][1] - p[1]) if d > 1e-6 else None,
                                                 dist=max(0.0, d - CAP * t['size'] / self.style['bond_length_pt'] / 2))
 
     def turn_whole(self, pid):
@@ -2940,9 +2960,13 @@ class Layout(object):
 
     def place_texts(self, pid):
         """The panel's texts in the panel frame: first a "+" for each plus pair, in the middle of the gap; "xy" as given;
-        "near" at the asked direction and distance when that is free of the panel's atoms, bonds and earlier texts, else
-        at the free place nearest to it, a name preferring a place nearer its own molecule than any other (so that it
-        does not read as the name of another molecule's atom).  Each gets its box."""
+        "near" outward, on the side of its atom away from the middle of the panel's drawing (snapped to 30 degrees),
+        TEXT_NEAR_GAP from the atom, when that is free of the panel's atoms, bonds and earlier texts, else at the free
+        place nearest to it, a name preferring a place nearer its own molecule than any other (so that it does not read
+        as the name of another molecule's atom).  A "near" text wider than TEXT_FOLD goes in two lines only when that
+        places it better than one line (freer, then nearer), aligned toward its atom (left when it stands right of the atom, right when left, centered above or below).  The spec's dir and
+        dist are not used, except by a text without letters or digits (a "+") and by an "xy" text whose molecule was
+        drawn afresh (Layout.align_hand), which keep the place they ask.  Each gets its box; (x, y) is the middle of it."""
         from specutil import plain_text as plain
         bpt = self.style['bond_length_pt']
         p = self.panels[self.pidx[pid]]
@@ -2965,65 +2989,97 @@ class Layout(object):
             lo, hi = max(ba[1], bb[1]), min(ba[3], bb[3])    # the heights both reach, else halfway between them
             x, y = (ba[2] + bb[0]) / 2.0, (lo + hi) / 2.0 if lo <= hi else (ba[1] + ba[3] + bb[1] + bb[3]) / 4.0
             out.append({'text': '+', 'x': x, 'y': y, 'size': size, 'align': 'center', 'box': (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)})
+        centre = self.panel_points(pid)
+        centre = (sum(q[0] for q, _ in centre) / len(centre), sum(q[1] for q, _ in centre) / len(centre)) if centre else None
         for ti, t in enumerate(p['texts']):
             t = self.text_over.get((pid, ti), t)
-            w, h = text_width(plain(t['text']), t['size'], bpt), CAP * t['size'] / bpt
-            shift = {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[t['align']]    # anchor x -> middle of the box: x + shift
+            # placed by the rule (outward, TEXT_NEAR_GAP, folded, aligned toward the atom): a "near" name
+            ruled = 'xy' not in t and not t.get('from_xy') and any(ch.isalnum() for ch in plain(t['text']))
+            # two lines (TEXT_FOLD) only when that places it better (freer, then nearer the asked place); else one line
+            variants = [t['text']]
+            if ruled and fold_text(t['text'], t['size'], bpt) != t['text']:
+                variants.append(fold_text(t['text'], t['size'], bpt))
+            chosen = None
+            for text in variants:
+                lines = text.split('\n')
+                w = max(text_width(plain(ln), t['size'], bpt) for ln in lines)
+                h = (CAP + TEXT_LINE * (len(lines) - 1)) * t['size'] / bpt
+                align = t['align']
 
-            def box_at(x, y):
-                return (x + shift - w / 2.0, y - h / 2.0, x + shift + w / 2.0, y + h / 2.0)
-            if 'xy' in t:
-                x, y = t['xy']
-            else:
-                r = t['near']
-                apt = self.xy[r['sid']][r['atom']]
-                # a name (letters or digits, not a "+") prefers a place nearer its own molecule than any other
-                own_pts = [q for q, _ in self.points_of(r['sid'], self.xy[r['sid']])] \
-                    if r['sid'] in self.xy and any(ch.isalnum() for ch in plain(t['text'])) else []
-                other_pts = [q for sid in sids if sid != r['sid'] for q, _ in self.points_of(sid, self.xy[sid])]
+                def box_at(c, w=w, h=h):          # c: the middle of the box
+                    return (c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0)
+                if 'xy' in t:
+                    c = (t['xy'][0] + {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align], t['xy'][1])
+                else:
+                    r = t['near']
+                    apt = self.xy[r['sid']][r['atom']]
+                    labeled = [q for q, lab in pts if lab and dist(q, apt) > 1e-6]
+                    # a name (letters or digits, not a "+") prefers a place nearer its own molecule than any other
+                    own_pts = [q for q, _ in self.points_of(r['sid'], self.xy[r['sid']])] \
+                        if r['sid'] in self.xy and any(ch.isalnum() for ch in plain(t['text'])) else []
+                    other_pts = [q for sid in sids if sid != r['sid'] for q, _ in self.points_of(sid, self.xy[sid])]
 
-                def gap_to(b, qs):
-                    return min((math.hypot(max(b[0] - q[0], 0.0, q[0] - b[2]), max(b[1] - q[1], 0.0, q[1] - b[3]))
-                                for q in qs), default=float('inf'))
-                d = float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP
-                dirs, dists = near_candidates(t.get('dir'), d)
-                best = None
-                for k, dg in enumerate(dirs):
-                    for j, dd in enumerate(dists):
-                        u = vec(dg)                   # dd is the gap from the atom to the near edge of the text
-                        c = add(apt, u, dd + abs(u[0]) * w / 2.0 + abs(u[1]) * h / 2.0)
-                        x, y = c[0] - shift, c[1]
-                        b = box_at(x, y)
-                        coll, near = 0.0, 0.0
-                        for q, lab in pts:
-                            g = max(b[0] - q[0], q[0] - b[2], b[1] - q[1], q[1] - b[3])
-                            need = 0.45 if lab else 0.25
-                            if g < need:
-                                coll += (need - g) ** 2
-                        for b2 in boxes + [o['box'] for o in out]:
-                            ox = min(b[2], b2[2]) - max(b[0], b2[0])
-                            oy = min(b[3], b2[3]) - max(b[1], b2[1])
-                            if ox > -0.15 and oy > -0.15:
-                                coll += (ox + 0.15) * (oy + 0.15) * 4
-                        # other names (texts, residue names) TEXT_APART away, and atom labels at its height (read on
-                        # as one string with it), wished but not required
-                        for b2 in names + [o['box'] for o in out if o['text'] != '+']:
-                            near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
-                        for b2 in boxes:
-                            if b2[2] - b2[0] > 0.3 and min(b[3], b2[3]) - max(b[1], b2[1]) > 0:
+                    def gap_to(b, qs):
+                        return min((math.hypot(max(b[0] - q[0], 0.0, q[0] - b[2]), max(b[1] - q[1], 0.0, q[1] - b[3]))
+                                    for q in qs), default=float('inf'))
+                    if ruled:
+                        d = TEXT_NEAR_GAP
+                        v = (apt[0] - centre[0], apt[1] - centre[1]) if centre else (0.0, 0.0)
+                        out_dir = round(math.degrees(math.atan2(-v[1], v[0])) / 30.0) * 30.0 % 360.0 \
+                            if math.hypot(*v) > 1e-6 else None
+                        dirs, dists = near_candidates(out_dir, d)
+                        dists = dists[:1] + [TEXT_NEAR_CLOSE] + dists[1:]     # closer in, after the usual distance
+                        dirs = [dg for k, d0 in enumerate(dirs) for dg in ((d0,) if k == 0 else (d0, (d0 + (15.0 if (d0 - dirs[0]) % 360.0 < 180.0 else -15.0)) % 360.0))]  # and 15 degrees between
+                    else:
+                        d = float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP
+                        dirs, dists = near_candidates(t.get('dir'), d)
+                    best = None
+                    for k, dg in enumerate(dirs):
+                        for j, dd in enumerate(dists):
+                            u = vec(dg)                   # dd is the gap from the atom to the near edge of the text
+                            c = add(apt, u, dd + abs(u[0]) * w / 2.0 + abs(u[1]) * h / 2.0)
+                            b = box_at(c)
+                            coll, near = 0.0, 0.0
+                            for q, lab in pts:
+                                g = max(b[0] - q[0], q[0] - b[2], b[1] - q[1], q[1] - b[3])
+                                need = 0.45 if lab else 0.25
+                                if g < need:
+                                    coll += (need - g) ** 2
+                            for b2 in boxes + [o['box'] for o in out]:
+                                ox = min(b[2], b2[2]) - max(b[0], b2[0])
+                                oy = min(b[3], b2[3]) - max(b[1], b2[1])
+                                if ox > -0.15 and oy > -0.15:
+                                    coll += (ox + 0.15) * (oy + 0.15) * 4
+                            # other names (texts, residue names) TEXT_APART away, and atom labels at its height (read on
+                            # as one string with it), wished but not required
+                            for b2 in names + [o['box'] for o in out if o['text'] != '+']:
                                 near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
-                        # a free place nearest the asked one, apart from other names if any place is; when every place
-                        # touches something, the least touched
-                        foreign = bool(own_pts) and gap_to(b, other_pts) < gap_to(b, own_pts) - 1e-6
-                        key = (coll > 1e-9, round(coll, 6) if coll > 1e-9 else 0.0, foreign, near > 1e-9,
-                               round(near, 6) if near > 1e-9 else 0.0, k + j, k)
-                        if best is None or key < best[0]:
-                            best = (key, (x, y), dg, dd, k + j)
-                (x, y) = best[1]
-                if best[4] > 0 and t.get('dir') is not None:
-                    self.notes.append('panel %s text %r: the place asked by "near" (%.0f degrees, %.2f) is taken; put at '
-                                      '%.0f degrees, %.2f' % (pid, t['text'], float(t['dir']), d, best[2] % 360.0, best[3]))
-            out.append({'text': t['text'], 'x': x, 'y': y, 'size': t['size'], 'align': t['align'], 'box': box_at(x, y),
+                            for b2 in boxes:
+                                if b2[2] - b2[0] > 0.3 and min(b[3], b2[3]) - max(b[1], b2[1]) > 0:
+                                    near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
+                            # a free place nearest the asked one, apart from other names if any place is; when every place
+                            # touches something, the least touched
+                            foreign = bool(own_pts) and gap_to(b, other_pts) < gap_to(b, own_pts) - 1e-6
+                            # a name much nearer another atom's letters than its own atom reads as that atom's name
+                            misread = ruled and gap_to(b, labeled) + TEXT_MISREAD < gap_to(b, [apt])
+                            key = (coll > 1e-9, round(coll, 6) if coll > 1e-9 else 0.0, foreign, misread, near > 1e-9,
+                                   round(near, 6) if near > 1e-9 else 0.0, k + j, k)
+                            if best is None or key < best[0]:
+                                best = (key, c, dg, dd, k + j)
+                    c = best[1]
+                    if ruled:                             # read toward the atom: right of it left-aligned, left of it right-aligned
+                        ux = vec(best[2])[0]
+                        align = 'center' if abs(ux) < 1e-6 else 'left' if ux > 0 else 'right'
+                    elif best[4] > 0 and t.get('dir') is not None:
+                        self.notes.append('panel %s text %r: the place asked by "near" (%.0f degrees, %.2f) is taken; put at '
+                                          '%.0f degrees, %.2f' % (pid, t['text'], float(t['dir']), d, best[2] % 360.0, best[3]))
+                score = best[0][:4] + (best[0][6],) if 'xy' not in t else None   # touching, misread, steps from the asked place
+                if chosen is None or (chosen[0] is not None and (score[:4] < chosen[0][:4] or (
+                        score[:4] == chosen[0][:4] and score[4] < chosen[0][4] - TEXT_FOLD_SLACK))):
+                    chosen = (score, text, w, h, c, align, box_at(c))
+            _, text, w, h, c, align, box = chosen
+            x = c[0] - {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align]
+            out.append({'text': text, 'x': x, 'y': c[1], 'size': t['size'], 'align': align, 'box': box,
                         **({'near': '%s:%s' % (t['near']['sid'], t['near']['atom'])} if 'xy' not in t else {})})
         return out
 

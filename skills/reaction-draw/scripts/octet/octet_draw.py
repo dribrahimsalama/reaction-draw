@@ -32,6 +32,7 @@ DIST_PAGE = HERE / 'dist' / 'octet-adapter.html'      # the prebuilt adapter pag
 DIST_RECORD = HERE / 'dist' / 'octet-adapter.json'
 FORMAT = 'resolved/1'
 CAP_HEIGHT = 0.716          # Arial cap height, em
+TEXT_LINE = 1.2             # baseline to baseline of a caption's lines, em (Octet's LINE; layout.TEXT_LINE)
 BOND_PT = 14.4
 NONMETALS = {'*', 'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'As', 'Se', 'Br', 'Te', 'I', 'At', 'He', 'Ne', 'Ar', 'Kr', 'Xe'}
 ROOT_GAP = 0.15             # bond lengths between a residue's root vertex and its name
@@ -298,10 +299,12 @@ def build_job(resolved, options=None):
     title_pt = float(style.get('title_size_pt') or label_pt)
     cap_h = CAP_HEIGHT * label_pt / bond_pt
 
-    def baseline(y, size_pt):
-        """A text's (x, y) in the resolved figure is the middle of its capital letters (y down); Octet's is the
-        baseline of its first line (y up)."""
-        return -(float(y) + CAP_HEIGHT * float(size_pt) / bond_pt / 2.0)
+    def baseline(y, size_pt, lines=1):
+        """A text's (x, y) in the resolved figure is the middle of its capital letters (y down; of a text in several
+        lines, the middle from the capitals of the first line to the baseline of the last); Octet's is the baseline of
+        its first line (y up)."""
+        return -(float(y) - (lines - 1) * TEXT_LINE * float(size_pt) / bond_pt / 2.0
+                 + CAP_HEIGHT * float(size_pt) / bond_pt / 2.0)
 
     atoms, captions, arrows, shapes = [], [], [], []
     refs, roles, attached, numbers, titles, curved, fixed_angles, notes = [], [], [], [], [], [], [], []
@@ -599,7 +602,8 @@ def build_job(resolved, options=None):
                                             if a.get('species') in (bx.get('ts_species') or [bx['ts']])]})
         for t in p.get('texts', []):
             size = float(t.get('size') or label_pt)
-            c = caption(t['text'], float(t['x']), baseline(t['y'], size), t.get('align', 'center'), size=t.get('size'), color=t.get('color'))
+            c = caption(t['text'], float(t['x']), baseline(t['y'], size, t['text'].count('\n') + 1), t.get('align', 'center'),
+                        size=t.get('size'), color=t.get('color'))
             k = cap(c, 'text')
             if t.get('near') in index:       # a text placed near an atom moves with it (a lengthened bond)
                 attached.append({'caption': k, 'atom': index[t['near']]})

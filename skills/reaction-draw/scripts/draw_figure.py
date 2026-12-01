@@ -1311,7 +1311,7 @@ def retry_texts(out, fig, result, draw, draw_args, stats):
     jobs = []
     for p in fig.resolved['panels']:
         for i, t in enumerate(p['texts']):
-            if t['text'] not in names or t['text'] == '+':
+            if t['text'].replace('\n', '') not in names or t['text'] == '+':     # a drawn text reads its lines run together
                 continue
             w = h = None
             for d in drawn:              # the drawn box of this text: the one whose middle is at its place
