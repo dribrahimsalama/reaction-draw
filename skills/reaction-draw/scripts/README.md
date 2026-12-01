@@ -38,7 +38,7 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | Key | Meaning |
 |---|---|
 | `id` | Short identifier (letters, digits, `_`, `-`); same-panel references need no panel prefix |
-| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that the middles of their structures share one height) |
+| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal) |
 | `species` | Molecules, ions, and residues (see [Species](#species)) |
 | `arrows` | Curved arrows: `{"id", "from", "to", "electrons", "bend"}`. Uses atom/bond references, or a two-atom `to` array for a forming bond (see [below](#atom-and-bond-references)). `electrons`: `2` (full head, default) or `1` (fishhook). Optional `bend`: `0.1` to `1.6` (sign selects the curve direction) |
 | `hbonds` | Hydrogen bonds drawn as dotted lines: `[["ser:4", "his:16"]]`. The line starts at the donor's H; if both ends carry an H, list the donor first |
@@ -98,7 +98,7 @@ In the output, `STEREO` lines list the CIP label of each stereocenter and double
 
 ### Reaction arrows
 
-`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The straight arrows of a row, and an arrow coming into a row from the row before it, share one height: the mean of the middle heights of the row's panels (all species of a panel taken as one). An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
+`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The straight arrows of a row, and an arrow coming into a row from the row before it, share one height: the mean of the middle heights of the row's panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
 
 | Key | Meaning |
 |---|---|
