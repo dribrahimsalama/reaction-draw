@@ -38,13 +38,13 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | Key | Meaning |
 |---|---|
 | `id` | Short identifier (letters, digits, `_`, `-`); same-panel references need no panel prefix |
-| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal) |
+| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal; a panel that shares a species with the panel before it in the row is placed instead so that the shared atoms stay at the same height) |
 | `species` | Molecules, ions, and residues (see [Species](#species)) |
 | `arrows` | Curved arrows: `{"id", "from", "to", "electrons", "bend"}`. Uses atom/bond references, or a two-atom `to` array for a forming bond (see [below](#atom-and-bond-references)). `electrons`: `2` (full head, default) or `1` (fishhook). Optional `bend`: `0.1` to `1.6` (sign selects the curve direction) |
 | `hbonds` | Hydrogen bonds drawn as dotted lines: `[["ser:4", "his:16"]]`. The line starts at the donor's H; if both ends carry an H, list the donor first |
 | `lone_pairs` | Optional explicit reacting lone pairs, e.g., `["ser:3"]`. An omitted lone pair on an arrow-source atom is added automatically. Never draw all lone pairs |
 | `texts` | Text placed at panel coordinates `{"text", "xy": [x, y]}` or beside an atom `{"text", "near": "species:map"}`. With `near`, give only the atom: the script puts the text on the side of the atom away from the middle of the panel, 0.8 bond length from it (the next free place if that is taken), aligned toward the atom, in two lines when wider than 3 bond lengths (`dir` and `dist` are ignored). An `xy` text wholly below the panel's structures goes on a line under the panel's title, centered with it. Optional `size` (pt) and `align` (`left`, `center`, `right`, defining whether `xy` is the start, middle, or end; ignored with `near`) |
-| `plus` | Places a `"+"` between two species (`[["product", "bromine"]]` draws `product + bromine`); use only when shown in the source. A free-text `"+"` not between two species triggers a `plus_place` warning |
+| `plus` | Places a `"+"` between two species (`[["product", "bromine"]]` draws `product + bromine`); use only when shown in the source. The shorter species of the pair is set at the middle height of the taller one. A free-text `"+"` standing between two species is treated as a plus pair; one not between two species triggers a `plus_place` warning |
 
 For less common panel keys (`eta`, `pseudobonds`, `polyhedron`, `boxes`, `angle_exceptions`), see [more keys](../references/input-more.md#panels).
 
