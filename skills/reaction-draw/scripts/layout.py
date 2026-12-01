@@ -20,6 +20,7 @@ ARROW_MIN = 3.0             # shortest reaction arrow
 PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
 TITLE_GAP = 0.55            # from the lowest drawing of a row to the middle of its titles (about 4 pt of white above them)
+TITLE_DROP_MIN = 0.25       # a panel whose bottom is higher than its row's by more than this (bond lengths) moves down to it
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
                             # panels wrap into rows that fit it, two or more panels to a row
@@ -3195,8 +3196,11 @@ class Layout(object):
         row_boxes = []
         for ri, row in enumerate(rows):
             x_cursor = 0.0
-            top = min(pboxes[p][1] for p in row)
             bottom = max(pboxes[p][3] for p in row)
+            # Panels of a row share their bottom, so every title sits just under its own structures.
+            # (a panel already within TITLE_DROP_MIN of the bottom stays where it is)
+            drop = {p: (bottom - pboxes[p][3]) if bottom - pboxes[p][3] > TITLE_DROP_MIN else 0.0 for p in row}
+            top = min(pboxes[p][1] + drop[p] for p in row)
             dy = 0.0 if ri == 0 else y_cursor - top
             for ci, pid in enumerate(row):
                 box = pboxes[pid]
@@ -3213,7 +3217,7 @@ class Layout(object):
                     x_cursor = offsets[prev][0] + pboxes[prev][2] + gap
                 elif left_arrow is not None:
                     x_cursor = 2 * ARROW_GAP + row_len.get(ri, ARROW_MIN)
-                offsets[pid] = (x_cursor - box[0], dy)
+                offsets[pid] = (x_cursor - box[0], dy + drop[pid])
             row_boxes.append((top + dy, bottom + dy))
             # A vertical arrow needs its full length below the title and above the next panel.
             column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
