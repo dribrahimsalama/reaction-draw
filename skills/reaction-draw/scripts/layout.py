@@ -3283,10 +3283,15 @@ class Layout(object):
         row_boxes = []
         for ri, row in enumerate(rows):
             x_cursor = 0.0
-            bottom = max(pboxes[p][3] for p in row)
-            # Panels of a row share their bottom, so every title sits just under its own structures.
-            # (a panel already within TITLE_DROP_MIN of the bottom stays where it is)
-            drop = {p: (bottom - pboxes[p][3]) if bottom - pboxes[p][3] > TITLE_DROP_MIN else 0.0 for p in row}
+            # Panels of a row share the middle height of their structures (the tallest panel's), so the row's
+            # arrows run through the middle of every panel
+            def smid(q):
+                pp = self.panels[self.pidx[q]]
+                sb = self.bbox(['%s.%s' % (q, k) for k in pp['species']]) if pp['species'] else pboxes[q]
+                return (sb[1] + sb[3]) / 2.0, sb[3] - sb[1]
+            line = smid(max(row, key=lambda q: smid(q)[1]))[0]
+            drop = {p: line - smid(p)[0] for p in row}
+            bottom = max(pboxes[p][3] + drop[p] for p in row)
             top = min(pboxes[p][1] + drop[p] for p in row)
             dy = 0.0 if ri == 0 else y_cursor - top
             for ci, pid in enumerate(row):
