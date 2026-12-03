@@ -3400,6 +3400,19 @@ class Layout(object):
             p = self.panels[self.pidx[pid]]
             return self.panel_middle(pid, pboxes[pid]) + offsets[pid][1]
         row_y = {ri: sum(mid(q) for q in row) / len(row) for ri, row in enumerate(rows)}
+        # a row with a compound in more than one of its panels (the same key) puts its arrows at the mean middle height
+        # of that compound's boxes instead
+        for ri, row in enumerate(rows):
+            keys = [k for q in row for k in self.panels[self.pidx[q]]['species']]
+            mids = []
+            for q in row:
+                sids = ['%s.%s' % (q, k) for k in self.panels[self.pidx[q]]['species']
+                        if keys.count(k) > 1 and '%s.%s' % (q, k) in self.xy]
+                if sids:
+                    b = self.bbox(sids)
+                    mids.append((b[1] + b[3]) / 2.0 + offsets[q][1])
+            if mids:
+                row_y[ri] = sum(mids) / len(mids)
         rarrows = []
         for r in arrows:
             a, b = r['from'], r['to']
