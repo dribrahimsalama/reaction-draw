@@ -3338,18 +3338,20 @@ class Layout(object):
                 return self.panel_middle(q, pboxes[q]), sb[3] - sb[1]
             line = smid(max(row, key=lambda q: smid(q)[1]))[0]
             drop = {}
-            # a panel sharing a species with the panel before it in the row (the same key, atoms of the same maps)
-            # puts those atoms at the height they have there, so the same compound runs level along the row
+            # a panel sharing species with panels before it in the row (the same key, atoms of the same maps) is set
+            # at the median of the heights those atoms ask for over all those panels, so the compounds that stay put
+            # run level along the row and the atoms of a reacting one (which move) do not pull it off
             for ci, q in enumerate(row):
-                if ci > 0:
-                    prev = row[ci - 1]
-                    shared = [(self.xy['%s.%s' % (prev, k)][m][1], self.xy['%s.%s' % (q, k)][m][1])
-                              for k in self.panels[self.pidx[q]]['species']
-                              if '%s.%s' % (prev, k) in self.xy and '%s.%s' % (q, k) in self.xy
-                              for m in self.xy['%s.%s' % (q, k)] if m in self.xy['%s.%s' % (prev, k)]]
-                    if shared:
-                        drop[q] = drop[prev] + sum(a - b for a, b in shared) / len(shared)
-                        continue
+                asks = [drop[prev] + self.xy['%s.%s' % (prev, k)][m][1] - self.xy['%s.%s' % (q, k)][m][1]
+                        for prev in row[:ci]
+                        for k in self.panels[self.pidx[q]]['species']
+                        if '%s.%s' % (prev, k) in self.xy and '%s.%s' % (q, k) in self.xy
+                        for m in self.xy['%s.%s' % (q, k)] if m in self.xy['%s.%s' % (prev, k)]]
+                if asks:
+                    asks.sort()
+                    n = len(asks)
+                    drop[q] = asks[n // 2] if n % 2 else (asks[n // 2 - 1] + asks[n // 2]) / 2.0
+                    continue
                 drop[q] = line - smid(q)[0]
             bottom = max(pboxes[p][3] + drop[p] for p in row)
             top = min(pboxes[p][1] + drop[p] for p in row)

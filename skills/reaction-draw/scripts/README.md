@@ -38,7 +38,7 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | Key | Meaning |
 |---|---|
 | `id` | Short identifier (letters, digits, `_`, `-`); same-panel references need no panel prefix |
-| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal; a panel that shares a species with the panel before it in the row is placed instead so that the shared atoms stay at the same height) |
+| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal; a panel that shares species with panels before it in the row is placed instead at the median of the heights the shared atoms ask for over all those panels, so that the compounds that stay put stay at the same height) |
 | `species` | Molecules, ions, and residues (see [Species](#species)) |
 | `arrows` | Curved arrows: `{"id", "from", "to", "electrons", "bend"}`. Uses atom/bond references, or a two-atom `to` array for a forming bond (see [below](#atom-and-bond-references)). `electrons`: `2` (full head, default) or `1` (fishhook). Optional `bend`: `0.1` to `1.6` (sign selects the curve direction) |
 | `hbonds` | Hydrogen bonds drawn as dotted lines: `[["ser:4", "his:16"]]`. The line starts at the donor's H; if both ends carry an H, list the donor first |
