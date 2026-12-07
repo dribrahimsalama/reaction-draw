@@ -65,6 +65,9 @@ def inspect_spec(data):
     for k, v in obj(data.get('style') or {}, 'style').items():
         if k not in su.ACS_STYLE:
             bad('style', 'unknown key %r' % k)
+        elif k in ('electron_arrow_color', 'reaction_arrow_color', 'condition_text_color', 'title_text_color'):
+            if not isinstance(v, str) or not re.fullmatch(r'#[0-9A-Fa-f]{6}', v):
+                bad('style.' + k, 'must be a six-digit #RRGGBB colour')
         elif k == 'electron_arrow_continuous':
             if not isinstance(v, bool):
                 bad('style.' + k, 'must be true or false')

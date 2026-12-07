@@ -5,7 +5,8 @@ const electron = (a: any) => a.kind === 'fishhook' || a.kind === 'curved';
 export function electronAppearance(a: any, f: any) {
   if (!electron(a)) return a;
   const scale = f.electronArrowStyle?.electron_arrow_head_scale ?? 1;
-  return scale === 1 ? a : {...a, headSize: headOfLength(8 * scale)};
+  const color = f.electronArrowStyle?.electron_arrow_color;
+  return scale === 1 && !color ? a : {...a, ...(scale !== 1 ? {headSize: headOfLength(8 * scale)} : {}), ...(color ? {colour: color} : {})};
 }
 export function arrowShapes(a: any, f: any, k: number): number[][][] {
   const styled = electronAppearance(a, f), shapes = nativeArrowShapes(styled, f, k);

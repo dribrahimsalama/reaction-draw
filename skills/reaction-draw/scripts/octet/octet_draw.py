@@ -609,7 +609,7 @@ def build_job(resolved, options=None):
             tx, ty = title.get('x'), title.get('y')
             tsize = float(title.get('size') or title_pt)
             k = cap(caption(title['text'], float(tx or 0.0), baseline(ty, tsize) if ty is not None else 0.0, 'center',
-                            size=tsize if abs(tsize - label_pt) > 1e-6 else None), 'title')
+                            size=tsize if abs(tsize - label_pt) > 1e-6 else None, color=style.get('title_text_color') if style.get('title_text_color', '#000000') != '#000000' else None), 'title')
             titles.append({'caption': k, 'atoms': [index[a['ref']] for a in p.get('atoms', [])], 'autoX': tx is None, 'autoY': ty is None, 'generated': title.get('auto', False)})
         for c in p.get('curved', []):
             def end(e, what):
@@ -625,7 +625,7 @@ def build_job(resolved, options=None):
         if not kind:
             raise OctetError('reaction arrow %d: kind %r' % (k, ra.get('kind')))
         arrows.append({'kind': kind, 'x1': round(float(ra['x1']), 4), 'y1': round(-float(ra['y1']), 4), 'x2': round(float(ra['x2']), 4),
-                       'y2': round(-float(ra['y2']), 4), 'colour': '#000000', **({'style': 'bold'} if ra.get('weight') == 'bold' else {}),
+                       'y2': round(-float(ra['y2']), 4), 'colour': style.get('reaction_arrow_color', '#000000'), **({'style': 'bold'} if ra.get('weight') == 'bold' else {}),
                        **({'start': 'none', 'end': 'none'} if ra.get('kind') == 'stoich' else {}),
                        **({'ratio': float(ra['ratio'])} if ra.get('ratio') else {})})
         arrow_index = len(arrows) - 1
@@ -649,7 +649,7 @@ def build_job(resolved, options=None):
         straight_names.append(str(ra.get('id') or 'R%d' % (k + 1)))
         for side in ('above', 'below'):
             if ra.get(side):
-                c = caption(ra[side], 0.0, 0.0, 'center')
+                c = caption(ra[side], 0.0, 0.0, 'center', color=style.get('condition_text_color') if style.get('condition_text_color', '#000000') != '#000000' else None)
                 if re.search(r'\d', c['text']):
                     c.setdefault('runs', [{'text': c['text']}])  # Octet sets a condition on an arrow as a formula (digits after letters become subscripts) unless it has runs
                 c['on'] = {'arrow': arrow_index, 'side': side}
@@ -704,7 +704,7 @@ def build_job(resolved, options=None):
                  for k, a in enumerate(atoms) if any(a.get(key) for key in ('hidden_h', 'preserve_h', 'radical', 'isotope')) or a.get('oxidation') is not None}
     if chemistry:
         doc['annotations'].append({'keyword': 'figure-chemistry', 'content': json.dumps(chemistry, sort_keys=True)})
-    arrow_style = {k: v for k, v in style.items() if k.startswith(('electron_arrow_', 'reaction_arrow_', 'condition_text_', 'title_text_')) and v != {'electron_arrow_head_scale': 1.0, 'electron_arrow_continuous': False}.get(k)}
+    arrow_style = {k: v for k, v in style.items() if k.startswith(('electron_arrow_', 'reaction_arrow_', 'condition_text_', 'title_text_')) and v != {'electron_arrow_head_scale': 1.0, 'electron_arrow_continuous': False, 'electron_arrow_color': '#000000', 'reaction_arrow_color': '#000000', 'condition_text_color': '#000000', 'title_text_color': '#000000'}.get(k)}
     if arrow_style:
         doc['annotations'].append({'keyword': 'figure-arrow-style', 'content': json.dumps(arrow_style, sort_keys=True)})
     if arrows:

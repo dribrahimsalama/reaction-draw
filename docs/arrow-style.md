@@ -7,3 +7,5 @@ All keys go in the input `style` object. Omitting them retains v1.1.0 rendering.
 
 `electron_arrow_continuous`: boolean, default `false`. For solid-headed electron arrows, `true` emits one connected shaft outline instead of separate tessellation bars. It removes raster seams, not chemical endpoint clearances. There is no electron-arrow label-gap mask in this version. Hollow and angled head modes retain their native shaft.
 
+`electron_arrow_color`, `reaction_arrow_color`, `condition_text_color`, `title_text_color`: six-digit `#RRGGBB` strings, each default `#000000`. Colour validators still reject any arrow whose exported paint differs from the requested value. Conditions and panel titles remain native editable captions.
+

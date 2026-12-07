@@ -2333,7 +2333,8 @@ var electron = (a) => a.kind === "fishhook" || a.kind === "curved";
 function electronAppearance(a, f) {
   if (!electron(a)) return a;
   const scale = f.electronArrowStyle?.electron_arrow_head_scale ?? 1;
-  return scale === 1 ? a : { ...a, headSize: headOfLength(8 * scale) };
+  const color = f.electronArrowStyle?.electron_arrow_color;
+  return scale === 1 && !color ? a : { ...a, ...scale !== 1 ? { headSize: headOfLength(8 * scale) } : {}, ...color ? { colour: color } : {} };
 }
 function arrowShapes2(a, f, k) {
   const styled2 = electronAppearance(a, f), shapes = arrowShapes(styled2, f, k);

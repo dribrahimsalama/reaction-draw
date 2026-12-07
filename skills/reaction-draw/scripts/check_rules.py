@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.
 # SPDX-License-Identifier: Apache-2.0
 """Check a drawn figure against the drawing rules and against the figure it was drawn from.
 
@@ -1447,13 +1448,21 @@ def det_arrows_head(f):
     return out
 
 
+def _expected_arrow_color(f, kind):
+    key = 'electron_arrow_color' if kind == 'curved' else 'reaction_arrow_color'
+    return norm_color(f.style.get(key, '#000000'))
+
+
 def det_arrows_color(f):
     out = []
     for a in f.reload['arrows']:
-        if a['color'] is not None:
-            out.append('%s arrow %s is %s, not #000000' % (a['kind'], a.get('id') or '', a['color']))
+        if a['color'] != _expected_arrow_color(f, a['kind']):
+            out.append('%s arrow %s is %s, requested %s' % (a['kind'], a.get('id') or '', a['color'], _expected_arrow_color(f, a['kind'])))
+    curved_ids = {a['id'] for p in f.resolved['panels'] for a in p.get('curved', [])}
     for aid, c in _svg_arrow_colors(f):
-        out.append('SVG: arrow %s is drawn in %s' % (aid, c))
+        kind = 'curved' if aid in curved_ids else 'reaction'
+        if c != _expected_arrow_color(f, kind):
+            out.append('SVG: arrow %s is drawn in %s, requested %s' % (aid, c, _expected_arrow_color(f, kind)))
     return out
 
 
@@ -1466,7 +1475,7 @@ def _svg_arrow_colors(f):
         if (el.get('data-role') or '') == 'arrow':
             for v in _paints(el):
                 c = norm_color(v)
-                if c is not None and c not in ('#ffffff',):
+                if v is not None and c != '#ffffff':
                     bad.append((el.get('data-id') or el.get('data-arrow') or '?', c))
     return bad
 
@@ -1884,7 +1893,8 @@ def det_colors(f):
         used = _svg_colors(f.svg_text)
         for c in sorted(want - set(used)):
             out.append('SVG: the color %s asked for is not used' % c)
-        for c in sorted(set(used) - want - {'#ffffff'}):
+        allowed = {norm_color(f.style.get(k)) for k in ('electron_arrow_color', 'reaction_arrow_color', 'condition_text_color', 'title_text_color')}
+        for c in sorted(set(used) - want - allowed - {'#ffffff'}):
             out.append('SVG: %d element(s) use %s, which nothing asks for' % (used[c], c))
     return out
 
@@ -1955,8 +1965,8 @@ def det_cdxml(f):
     out += ['CDXML alone: ' + x for x in _style_issues(wb, c['bonds'], 'in the CDXML alone')]
     out += _arrow_counts(f, c, 'in the CDXML alone')
     for a in c['arrows']:
-        if a['color'] is not None:
-            out.append('CDXML alone: %s arrow %s is %s' % (a['kind'], a.get('id') or '', a['color']))
+        if a['color'] != _expected_arrow_color(f, a['kind']):
+            out.append('CDXML alone: %s arrow %s is %s, requested %s' % (a['kind'], a.get('id') or '', a['color'], _expected_arrow_color(f, a['kind'])))
     heads = collections.Counter(str(a['head']).lower() for a in c['arrows'] if a['kind'] == 'curved')
     full = collections.Counter(str(a['head']).lower() for a in f.reload['arrows'] if a['kind'] == 'curved')
     if heads != full:
