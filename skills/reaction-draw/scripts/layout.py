@@ -89,6 +89,7 @@ HAND_LENGTH_FAR = 0.6      # bonds: hand coordinates this far from one bond apar
 HAND_COLLAPSE_DEG = 60     # ... or 0.25 bond off with a bond angle at either atom under this (a squeezed-in atom); a
                            # long bond kept on purpose with standard angles (a 1.5-bond acyl carbon) stays as given
 HAND_REPAIR_ELEMENTS = {'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'}
+SNAP_CLEAR = 0.9           # bonds: an end group turned by snap_substituents keeps this far (or as far as it stood) from every other atom
 ORIENT_GAIN = 0.5          # bonds: hand coordinates of a molecule drawn turned against the same molecule in an earlier
                            # panel give way to that earlier drawing (Layout.align_hand) when it fits this much nearer (RMS),
 ORIENT_DEG = 45.0          # ... and the turn is a mirror image or larger than this
@@ -2717,7 +2718,130 @@ class Layout(object):
                     self.xy.update({s: was[s] for s in was if self.sp[s]['panel'] == pid})
                     self.notes = [n for n in self.notes if n in notes or not (n.startswith(pid + '.') or n.startswith('panel %s:' % pid))]
             self.panel_est = est
+        self.snap_substituents()
         return self.arrange()
+
+    def snap_substituents(self):
+        """Last turns of end groups, each kept only when it brings no atom nearer than SNAP_CLEAR (or than it stood) to
+        any other atom of its panel and no bond of it crosses another bond: (a) the two groups on a ring atom outside the
+        ring (two ring bonds, two others) turned to the outer bisector of the ring angle, 60 degrees apart (a third of the
+        outer angle when both continue; on a six-ring a large and a one-atom group: the large one on the bisector, the
+        small one a quarter of the angle beside it), each keeping its side; (b) an atom off a ring with one chain bond
+        and three one-atom groups: the three fanned at 120, 180 and 240 degrees from the chain bond, so one continues the
+        chain.  A turn is also undone when the panel's predicted letter collisions or hydrogen-bond troubles (dotted
+        lines across bonds, lines or labels) grow.  Species with a wedge or hash asked in bond_style, metals, atoms with
+        a metal geometry and transition states are left; a stereocenter is turned too (its wedges are drawn later from
+        the final coordinates)."""
+        from iupac_features import METALS
+        import layout_repair as lr
+
+        def ang_(c, q):
+            return math.degrees(math.atan2(q[1] - c[1], q[0] - c[0])) % 360.0
+
+        def cross(p1, p2, p3, p4):
+            def o(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return o(p1, p2, p3) * o(p1, p2, p4) < -1e-9 and o(p3, p4, p1) * o(p3, p4, p2) < -1e-9
+
+        for sid in list(self.xy):
+            sp, mol = self.sp[sid], self.mol[sid]
+            if sp.get('ts') or sp['bond_style'] and any(v in ('wedge', 'hash') for v in sp['bond_style'].values()):
+                continue
+            pid = sp['panel']
+            for m in list(self.xy[sid]):
+                xy = self.xy[sid]
+                i = mol.idx[m]
+                if mol.atoms[i]['symbol'] in METALS or (sp.get('geometry') or {}).get(str(m)):
+                    continue
+                nbs = [mol.map[j] for j in mol.adj[i] if mol.map[j] in xy]
+                deg = lambda q: len([j for j in mol.adj[mol.idx[q]] if mol.map[j] in xy])
+                ring = [q for q in nbs if frozenset((i, mol.idx[q])) in mol.ring_bonds]
+                exo = [q for q in nbs if q not in ring]
+                c = xy[m]
+                targets = {}
+                if len(ring) == 2 and len(exo) == 2:
+                    a0, a1 = sorted(ang_(c, xy[q]) for q in ring)
+                    span = a1 - a0
+                    start, gap = (a0, span) if span >= 180 else (a1, 360 - span)
+                    bis = (start + gap / 2.0) % 360
+                    if adiff(bis, round(bis / 30.0) * 30 % 360) <= 5:
+                        bis = round(bis / 30.0) * 30 % 360
+                    size = None
+                    seen, queue = {i, mol.idx[ring[0]]}, collections.deque([(mol.idx[ring[0]], 2)])
+                    while queue:
+                        x, dpt = queue.popleft()
+                        if x == mol.idx[ring[1]]:
+                            size = dpt
+                            break
+                        for y in mol.adj[x]:
+                            if y not in seen and frozenset((x, y)) in mol.ring_bonds:
+                                seen.add(y)
+                                queue.append((y, dpt + 1))
+                    cur = [ang_(c, xy[q]) for q in exo]
+                    sgn = [1.0 if ((a - bis + 180) % 360 - 180) >= 0 else -1.0 for a in cur]
+                    if sgn[0] == sgn[1]:
+                        sgn = [1.0, -1.0] if ((cur[0] - cur[1] + 180) % 360 - 180) >= 0 else [-1.0, 1.0]
+                    sizes = [len([j for j in mol.subtree(mol.idx[q], i) if mol.map[j] in xy]) for q in exo]
+                    if size == 6 and min(sizes) == 1 and max(sizes) > 1:
+                        big = sizes.index(max(sizes))
+                        want = {exo[big]: bis, exo[1 - big]: (bis + sgn[1 - big] * gap / 4.0) % 360}
+                    else:
+                        if size == 4:
+                            continue
+                        w = gap / 3.0 if all(deg(q) >= 3 for q in exo) else 60.0
+                        want = {q: (bis + sg * w / 2.0) % 360 for q, sg in zip(exo, sgn)}
+                    if all(adiff(ang_(c, xy[q]), want[q]) <= 6 for q in exo):
+                        continue
+                    targets = want
+                elif len(nbs) == 4 and not ring:
+                    ends = [q for q in nbs if deg(q) == 1]
+                    chain = [q for q in nbs if deg(q) > 1]
+                    if len(chain) != 1 or len(ends) != 3:
+                        continue
+                    if any(min(adiff(ang_(c, xy[q]), a) for a in (0, 90, 180, 270)) <= 6 for q in ends):
+                        continue
+                    ac = ang_(c, xy[chain[0]])
+                    slots = [(ac + d) % 360 for d in (120, 180, 240)]
+                    order = sorted(ends, key=lambda q: (ang_(c, xy[q]) - ac) % 360)
+                    targets = dict(zip(order, slots))
+                if not targets:
+                    continue
+                new = dict(xy)
+                moved = set()
+                ok = True
+                for q, a in targets.items():
+                    sub = [mol.map[j] for j in mol.subtree(mol.idx[q], i) if mol.map[j] in xy]
+                    if m in sub or any(r in sub for r in ring):
+                        ok = False
+                        break
+                    t = math.radians(a - ang_(c, xy[q]))
+                    for k in sub:
+                        dx, dy = xy[k][0] - c[0], xy[k][1] - c[1]
+                        new[k] = (c[0] + dx * math.cos(t) - dy * math.sin(t), c[1] + dx * math.sin(t) + dy * math.cos(t))
+                    moved.update(sub)
+                if not ok or not moved:
+                    continue
+                others = [(o, k) for o in self.xy if self.sp[o]['panel'] == pid for k in self.xy[o] if not (o == sid and k in moved)]
+                place = lambda o, k, pos: pos[k] if o == sid else self.xy[o][k]
+
+                def nearest(pos):
+                    return min([dist(pos[k], place(o, q, pos)) for k in moved for o, q in others if not (o == sid and q in mol.nb_maps(k))] or [9.0])
+                if nearest(new) < min(SNAP_CLEAR, nearest(xy)) - 1e-9:
+                    continue
+                bonds = [(o, mol_.map[a], mol_.map[b]) for o in self.xy if self.sp[o]['panel'] == pid for mol_ in [self.mol[o]]
+                         for a, b in (tuple(e) for e in mol_.order) if mol_.map[a] in self.xy[o] and mol_.map[b] in self.xy[o]]
+                mine = [(a, b) for o, a, b in bonds if o == sid and (a in moved or b in moved)]
+                rest = [(o, a, b) for o, a, b in bonds if not (o == sid and (a in moved or b in moved))]
+                if any(cross(new[a], new[b], place(o, x, new), place(o, y, new)) for a, b in mine for o, x, y in rest
+                       if not (o == sid and {a, b} & {x, y})):
+                    continue
+                before = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)))
+                self.xy[sid] = new
+                after = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)))
+                if after[0] > before[0] + 1e-6 or after[1] > before[1]:
+                    self.xy[sid] = xy
+                    continue
+                self.notes.append('%s: end groups at %s turned to %s' % (sid, m, ', '.join('%s %.0f' % (q, a) for q, a in sorted(targets.items()))))
 
     def fit_intra_hbonds(self, regularize=False):
         """A hydrogen bond inside one species (a residue's backbone N-H to an oxyanion of the same chain): on the path
