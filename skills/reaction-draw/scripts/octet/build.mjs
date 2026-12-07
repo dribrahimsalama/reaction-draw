@@ -1,3 +1,4 @@
+// Modified by Codex for Ibrahim Salama, 2026-12-07: opt-in teaching arrow styles.
 // SPDX-License-Identifier: Apache-2.0
 // Build step (maintainers only): bundle adapter.ts and the Octet Draw source files it imports into ONE self-contained
 // HTML page.
