@@ -106,7 +106,7 @@ if (outside.length) console.warn('build.mjs: warning: unexpected npm inputs in t
 const comments = new Set(inputs.flatMap((k) => ['// ' + k, '// ' + path.relative(process.cwd(), path.resolve(k))]));
 const text = result.outputFiles[0].text.split('\n').filter((line) => !comments.has(line) && !/^\/\/ octet-stub:/.test(line)).join('\n');
 const script = text.replace(/<\/script/gi, '<\\/script');
-const page = '<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff"><svg xmlns="http://www.w3.org/2000/svg"></svg><script type="module">' + script + '</script>';
+const page = '<!doctype html><!-- Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles. --><meta charset="utf-8"><body style="margin:0;background:#fff"><svg xmlns="http://www.w3.org/2000/svg"></svg><script type="module">' + script + '</script>';
 fs.mkdirSync(path.dirname(out), {recursive: true});
 fs.writeFileSync(out, page);
 console.log(`wrote ${out} (${fs.statSync(out).size} bytes, ${inputs.length} source files)`);
@@ -121,6 +121,7 @@ if (args.has('record')) {
   };
   const outInputs = Object.values(result.metafile.outputs)[0]?.inputs ?? {};
   const record = {
+    modified_by: 'Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.',
     page: path.basename(out), page_bytes: Buffer.byteLength(page), page_sha256: sha(page),
     octet_draw: {repository: UPSTREAM, commit, version: octetVersion, pinned: PINNED},
     esbuild: esbuild.version, adapter_sha256: sha(fs.readFileSync(path.join(here, 'adapter.ts'), 'utf8').replace(/\r\n/g, '\n')),

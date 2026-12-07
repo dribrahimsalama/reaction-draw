@@ -1,871 +1,4 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff"><svg xmlns="http://www.w3.org/2000/svg"></svg><script type="module">// reaction-draw Octet adapter page.  Contains code compiled from Octet Draw (https://github.com/SamChemMan/Octet-Draw), commit 934719abf213e0a8c9725256338bcbc0f305cab6, licensed under the Apache License, Version 2.0; see third_party/octet-draw/NOTICE.
-
-var PAGES = {
-  A4: [210, 297],
-  A3: [297, 420],
-  A2: [420, 594],
-  A1: [594, 841],
-  A0: [841, 1189],
-  Letter: [215.9, 279.4],
-  Legal: [215.9, 355.6],
-  Tabloid: [279.4, 431.8],
-  Half: [105, 297],
-  ACS1: [82.55, 241.3],
-  ACS2: [177.8, 241.3],
-  Slide169: [190.5, 338.67],
-  Slide43: [190.5, 254]
-};
-var PAGE_NAMES = {
-  A4: "A4",
-  A3: "A3",
-  A2: "A2",
-  A1: "A1",
-  A0: "A0",
-  Letter: "US Letter",
-  Legal: "US Legal",
-  Tabloid: "Tabloid",
-  Half: "Half page",
-  ACS1: "ACS 1-column",
-  ACS2: "ACS 2-column",
-  Slide169: "Slide 16:9",
-  Slide43: "Slide 4:3",
-  Custom: "Custom"
-};
-function pageSize(s) {
-  const [w, h] = s.page === "Custom" ? s.custom : PAGES[s.page];
-  return s.landscape ? [h, w] : [w, h];
-}
-var BACKGROUNDS = [["white", "White"], ["dark", "Dark"], ["system", "Match the system"], ["blueprint", "Engineering paper"]];
-var GRID_MM = [1, 2, 5, 10, 20];
-var GRID_IN = [3.175, 6.35, 12.7];
-var gridStepOk = (v) => v === "bond" || GRID_MM.includes(v) || GRID_IN.includes(v);
-function readGuides(v) {
-  const g = typeof v === "object" && v !== null ? v : {}, c = g.crosshair;
-  const point = Array.isArray(c) && c.length === 2 && c.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e4);
-  return { ...g.grid === true ? { grid: true } : {}, ...g.rulers === true ? { rulers: true } : {}, ...point ? { crosshair: [c[0], c[1]] } : {} };
-}
-var PRESETS = {
-  "ACS Document 1996": { bond: 14.4, line: 0.6, bold: 2, margin: 1.6, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
-  "RSC": { bond: 12.2, line: 0.45, bold: 1.6, margin: 1.25, hash: 1.75, spacing: 20, labelFont: "Arial", labelSize: 7, captionFont: "Arial", captionSize: 7 },
-  "Wiley (Angewandte)": { bond: 17, line: 0.75, bold: 2.6, margin: 2, hash: 2.6, spacing: 18, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
-  "Nature": { bond: 10.8, line: 0.6, bold: 1.56, margin: 1.19, hash: 1.7, spacing: 18, labelFont: "Arial", labelSize: 6, captionFont: "Arial", captionSize: 6 },
-  "Adv. Synth. Catal.": { bond: 17, line: 1, bold: 2, margin: 1.6, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
-  "Thieme (Synthesis, Synlett)": { bond: 17, line: 0.8, bold: 2, margin: 1.3, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
-  "Science of Synthesis": { bond: 17, line: 0.8, bold: 2, margin: 2.25, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
-  "Helv. Chim. Acta": { bond: 17, line: 0.6, bold: 2, margin: 2, hash: 2, spacing: 15, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
-  "J. Chin. Chem. Soc.": { bond: 18, line: 1, bold: 2.5, margin: 2, hash: 2.5, spacing: 20, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
-  "J. Het. Chem.": { bond: 10.8, line: 0.6, bold: 2.07, margin: 1.08, hash: 1.3, spacing: 16, labelFont: "Arial", labelSize: 7, captionFont: "Arial", captionSize: 7 },
-  "Phytomedicine": { bond: 20, line: 1, bold: 1.33, margin: 1.25, hash: 3, spacing: 8, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
-  "New Document (ChemDraw)": { bond: 30, line: 1, bold: 4, margin: 2, hash: 2.7, spacing: 12, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
-  "New Slide (ChemDraw)": { bond: 30, line: 1.6, bold: 4, margin: 2, hash: 2.7, spacing: 15, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 16 }
-};
-var DEFAULT_STYLE = { preset: "ACS Document 1996", page: "A4", custom: [180, 120], landscape: false, edges: true, grid: "bond", background: "white", colour: "#000000", terminalLabels: false, carbonLabels: false, hideH: false, interpret: true, chainAngle: 120, scale: 1, ...PRESETS["ACS Document 1996"] };
-var SCALED = ["bond", "line", "bold", "margin", "hash", "labelSize", "captionSize"];
-var LIMITS = {
-  bond: [0.4, 720],
-  line: [0.01, 60],
-  bold: [0.02, 120],
-  margin: [0, 100],
-  hash: [0.05, 100],
-  labelSize: [0.1, 999],
-  captionSize: [0.1, 999]
-};
-var round = (n) => Math.round(n * 1e4) / 1e4;
-var presetAt = (name, scale) => {
-  const p = { ...PRESETS[name] };
-  for (const k of SCALED) p[k] = round(p[k] * scale);
-  return p;
-};
-var FONTS = ["Arial", "Helvetica", "Times New Roman", "Calibri", "Cambria", "Georgia"];
-var fontName = (f) => typeof f === "string" && f.trim() === f && /^[^"'\\;{}<>\u0000-\u001f]{1,64}$/.test(f);
-var fontStack = (f) => f === "Helvetica" ? "Helvetica, Arial, sans-serif" : f === "Arial" ? "Arial, Helvetica, sans-serif" : /Times|Georgia|Cambria/.test(f) ? `"${f}", "Times New Roman", serif` : `"${f}", Arial, sans-serif`;
-var HIGHLIGHT_COLOURS = [
-  ["Blue", "#2F6FED"],
-  ["Sky", "#3FA9F5"],
-  ["Cyan", "#00B8D4"],
-  ["Teal", "#12A594"],
-  ["Green", "#2BA84A"],
-  ["Lime", "#8CC63F"],
-  ["Yellow", "#F5D90A"],
-  ["Gold", "#C9A000"],
-  ["Orange", "#F28C28"],
-  ["Coral", "#F2705B"],
-  ["Red", "#E5484D"],
-  ["Crimson", "#C2185B"],
-  ["Pink", "#D6409F"],
-  ["Magenta", "#C13CC4"],
-  ["Purple", "#8E4EC6"],
-  ["Violet", "#6E56CF"],
-  ["Indigo", "#3E4BA8"],
-  ["Brown", "#9C6B3F"],
-  ["Grey", "#8B8D98"],
-  ["Slate", "#5B6B7F"]
-];
-var RING_FILLS = [...HIGHLIGHT_COLOURS, ["Mint", "#3DD68C"], ["Peach", "#FFB380"], ["Lavender", "#B4A7F5"], ["Sand", "#D9C38A"], ["Olive", "#808A2E"]];
-var METALS = "Li Na K Rb Cs Be Mg Ca Sr Ba Al Ga In Tl Sn Pb Bi Sc Ti V Cr Mn Fe Co Ni Cu Zn Y Zr Nb Mo Ru Rh Pd Ag Cd Hf Ta W Re Os Ir Pt Au Hg La Ce Sm Eu Gd Yb Lu U".split(" ");
-function presetOf(s) {
-  const same = (a, b) => typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 1e-4 + 1e-6 * Math.abs(b) : a === b;
-  return Object.keys(PRESETS).find((name) => {
-    const p = presetAt(name, s.scale ?? 1);
-    return Object.keys(p).every((k) => same(p[k], s[k]));
-  }) ?? "Custom";
-}
-function readStyle(v) {
-  const s = typeof v === "object" && v !== null ? v : {};
-  const num2 = (k, lo, hi) => typeof s[k] === "number" && s[k] >= lo && s[k] <= hi ? s[k] : DEFAULT_STYLE[k];
-  const text = (k, ok) => typeof s[k] === "string" && ok(s[k]) ? s[k] : DEFAULT_STYLE[k];
-  const style = {
-    preset: "Custom",
-    page: text("page", (t) => t in PAGES || t === "Custom"),
-    custom: Array.isArray(s.custom) && s.custom.length === 2 && s.custom.every((n) => typeof n === "number" && n >= 10 && n <= 2e3) ? [s.custom[0], s.custom[1]] : DEFAULT_STYLE.custom,
-    landscape: s.landscape === true,
-    edges: s.edges !== false,
-    grid: gridStepOk(s.grid) ? s.grid : "bond",
-    background: BACKGROUNDS.some(([b]) => b === s.background) || typeof s.background === "string" && /^#[0-9a-f]{6}$/i.test(s.background) ? s.background : "white",
-    bond: num2("bond", ...LIMITS.bond),
-    line: num2("line", ...LIMITS.line),
-    bold: num2("bold", ...LIMITS.bold),
-    margin: num2("margin", ...LIMITS.margin),
-    hash: num2("hash", ...LIMITS.hash),
-    spacing: num2("spacing", 5, 40),
-    labelFont: text("labelFont", fontName),
-    labelSize: num2("labelSize", ...LIMITS.labelSize),
-    captionFont: text("captionFont", fontName),
-    captionSize: num2("captionSize", ...LIMITS.captionSize),
-    colour: text("colour", (t) => /^#[0-9a-f]{6}$/i.test(t)),
-    terminalLabels: s.terminalLabels === true,
-    carbonLabels: s.carbonLabels === true,
-    hideH: s.hideH === true,
-    interpret: s.interpret !== false,
-    chainAngle: num2("chainAngle", 90, 179),
-    scale: num2("scale", 0.1, 10),
-    ...typeof s.purpose === "string" && /^[a-z0-9-]{1,40}$/.test(s.purpose) ? { purpose: s.purpose } : {}
-  };
-  const palette = (Array.isArray(s.palette) ? s.palette : []).flatMap((c) => {
-    const x = c;
-    return typeof x?.name === "string" && x.name.length <= 40 && typeof x.hex === "string" && /^#[0-9a-f]{6}$/i.test(x.hex) ? [{ name: x.name, hex: x.hex }] : [];
-  }).slice(0, 24);
-  return { ...style, ...palette.length ? { palette } : {}, preset: presetOf(style) };
-}
-var QUICK_STYLE = { ...DEFAULT_STYLE, edges: false };
-var COLUMNS = {
-  "ACS Document 1996": [[PAGE_NAMES.ACS1, ...PAGES.ACS1], [PAGE_NAMES.ACS2, ...PAGES.ACS2]],
-  "Nature": [["Nature 1-column", 89, 240], ["Nature 2-column", 183, 240]],
-  "RSC": [["RSC 1-column", 83, 228]]
-};
-function frameStyle(d, frame) {
-  const k = frame / (d.bond * 4 / 3);
-  const px = (pt2) => pt2 * 4 / 3 * k;
-  return {
-    bond: frame,
-    line: px(d.line),
-    bold: px(d.bold),
-    spacing: d.spacing / 100 * frame,
-    hash: px(d.hash),
-    margin: px(d.margin * 1.69 / 1.6),
-    size: px(d.labelSize),
-    labelPt: d.labelSize,
-    k,
-    terminal: d.terminalLabels,
-    carbons: d.carbonLabels,
-    hideH: d.hideH
-  };
-}
-
-var KEYS = ["bold", "italic", "underline", "script", "font", "size", "colour"];
-var sameStyle = (a, b) => KEYS.every((k) => a[k] === b[k]);
-var styleOf = (r) => Object.fromEntries(KEYS.filter((k) => r[k] !== void 0).map((k) => [k, r[k]]));
-var plainOf = (runs) => runs.map((r) => r.text).join("");
-var runsOf = (c) => c.runs?.length ? c.runs : [{ text: c.text }];
-var styled = (runs) => runs.some((r) => KEYS.some((k) => r[k] !== void 0));
-function normalise(runs) {
-  const out = [];
-  for (const r of runs) {
-    if (!r.text) continue;
-    const last = out[out.length - 1];
-    if (last && sameStyle(last, r)) out[out.length - 1] = { ...last, text: last.text + r.text };
-    else out.push({ ...r });
-  }
-  return out.length ? out : [{ text: "", ...styleOf(runs[0] ?? { text: "" }) }];
-}
-function common(runs, start, end) {
-  const picked = [];
-  let at = 0;
-  for (const r of runs) {
-    const a = at, b = at + r.text.length;
-    at = b;
-    if (start === end ? a < start && start <= b : b > start && a < end) picked.push(styleOf(r));
-  }
-  if (!picked.length) return runs.length ? styleOf(runs[0]) : {};
-  return Object.fromEntries(KEYS.filter((k) => picked.every((s) => s[k] === picked[0][k]) && picked[0][k] !== void 0).map((k) => [k, picked[0][k]]));
-}
-var without = (runs, keys) => normalise(runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)))));
-function labelStyle(runs) {
-  const only = normalise(runs.map((r) => ({ text: r.text, ...r.bold ? { bold: true } : {}, ...r.italic ? { italic: true } : {}, ...r.underline ? { underline: true } : {}, ...r.script ? { script: r.script } : {} })));
-  const { script: _, ...all } = common(only, 0, plainOf(only).length), rest = without(only, Object.keys(all));
-  return { ...all, ...styled(rest) ? { runs: rest } : {} };
-}
-function lines(runs) {
-  const out = [[]];
-  for (const r of runs) {
-    r.text.split("\n").forEach((part, i) => {
-      if (i) out.push([]);
-      if (part) out[out.length - 1].push({ ...r, text: part });
-    });
-  }
-  return out;
-}
-function wrap(runs, max, width) {
-  const text = plainOf(runs), soft = [];
-  const measure = (a, b) => {
-    let w = 0, at2 = 0;
-    for (const r of runs) {
-      const s = Math.max(a, at2), e = Math.min(b, at2 + r.text.length);
-      if (e > s) w += width(r.text.slice(s - at2, e - at2), styleOf(r));
-      at2 += r.text.length;
-    }
-    return w;
-  };
-  let start = 0;
-  for (const line of text.split("\n")) {
-    const end = start + line.length;
-    let from = start;
-    while (measure(from, end) > max) {
-      let brk = -1;
-      for (let i = from + 1; i < end; i++) {
-        if (text[i] !== " ") continue;
-        if (measure(from, i) <= max || brk < 0) brk = i;
-        if (measure(from, i) > max) break;
-      }
-      if (brk < 0) break;
-      soft.push(brk);
-      from = brk + 1;
-    }
-    start = end + 1;
-  }
-  if (!soft.length) return { runs, soft };
-  const breaks = new Set(soft);
-  let at = 0;
-  return { runs: runs.map((r) => {
-    const t = r.text.split("").map((ch, k) => breaks.has(at + k) ? "\n" : ch).join("");
-    at += r.text.length;
-    return { ...r, text: t };
-  }), soft };
-}
-
-var neighbours = (g) => {
-  const adj = g.atoms.map(() => []);
-  g.bonds.forEach((b, k) => {
-    adj[b.a].push({ to: b.b, k });
-    adj[b.b].push({ to: b.a, k });
-  });
-  return adj;
-};
-function rings(g) {
-  const adj = neighbours(g), out = /* @__PURE__ */ new Map();
-  g.bonds.forEach((b, k) => {
-    const back2 = /* @__PURE__ */ new Map([[b.a, -1]]), queue = [b.a];
-    for (let q = 0; q < queue.length && !back2.has(b.b); q++) for (const e of adj[queue[q]]) if (e.k !== k && !back2.has(e.to)) {
-      back2.set(e.to, queue[q]);
-      queue.push(e.to);
-    }
-    if (!back2.has(b.b)) return;
-    const ring = [];
-    for (let v = b.b; v !== -1; v = back2.get(v)) ring.push(v);
-    if (ring.length <= 20) out.set([...ring].sort((x, y) => x - y).join(","), ring);
-  });
-  return [...out.values()];
-}
-function aromaticAtoms(g) {
-  const adj = neighbours(g), found = rings(g).filter((r) => r.length >= 3 && r.length <= 8), aromatic = g.atoms.map(() => false);
-  const ringBond = new Set(found.flatMap((r) => r.map((v, i) => g.bonds.findIndex((b) => b.a === v && b.b === r[(i + 1) % r.length] || b.b === v && b.a === r[(i + 1) % r.length]))));
-  const electrons = (v, inRing) => {
-    const a = g.atoms[v], double = adj[v].find((e) => g.bonds[e.k].order === 2);
-    if (adj[v].some((e) => g.bonds[e.k].order === 3) || adj[v].filter((e) => g.bonds[e.k].order === 2).length > 1) return void 0;
-    if (double) {
-      if (inRing.has(double.to)) return 1;
-      if (aromatic[double.to] && ringBond.has(double.k)) return 1;
-      return ["O", "N", "S"].includes(g.atoms[double.to].el) && ["C", "N", "S", "P"].includes(a.el) ? 0 : void 0;
-    }
-    if (a.el === "C") return a.charge < 0 ? 2 : a.charge > 0 ? 0 : void 0;
-    if (a.el === "B") return 0;
-    if (["N", "P"].includes(a.el)) return a.charge === 0 && adj[v].length + a.h === 3 ? 2 : void 0;
-    if (["O", "S", "Se", "Te"].includes(a.el)) return a.charge === 0 && adj[v].length + a.h === 2 ? 2 : void 0;
-    return void 0;
-  };
-  const huckel = (atoms) => {
-    const inRing = new Set(atoms);
-    let total = 0;
-    for (const v of atoms) {
-      const e = electrons(v, inRing);
-      if (e === void 0) return false;
-      total += e;
-    }
-    return total % 4 === 2;
-  };
-  const fused = found.flatMap((r, i) => found.slice(i + 1).filter((s) => s.filter((v) => r.includes(v)).length >= 2).map((s) => [.../* @__PURE__ */ new Set([...r, ...s])]));
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const r of [...found, ...fused]) {
-      if (r.every((v) => aromatic[v]) || !huckel(r)) continue;
-      r.forEach((v) => {
-        aromatic[v] = true;
-      });
-      changed = true;
-    }
-  }
-  return aromatic;
-}
-function kekulise(edges, order) {
-  const can = new Set(order), at = /* @__PURE__ */ new Map();
-  edges.forEach(([a, b], k) => {
-    for (const v of [a, b]) at.set(v, [...at.get(v) ?? [], k]);
-  });
-  const used = /* @__PURE__ */ new Set(), pick2 = edges.map(() => false), perfect = Math.floor(order.length / 2);
-  let best = [...pick2], bestN = -1, n = 0, steps = 0;
-  const go = (i) => {
-    if (bestN === perfect || ++steps > 5e4) return;
-    if (i === order.length) {
-      if (n > bestN) {
-        bestN = n;
-        best = [...pick2];
-      }
-      return;
-    }
-    const v = order[i];
-    if (!used.has(v)) for (const k of at.get(v) ?? []) {
-      const w = edges[k][0] === v ? edges[k][1] : edges[k][0];
-      if (used.has(w) || !can.has(w)) continue;
-      used.add(v);
-      used.add(w);
-      pick2[k] = true;
-      n++;
-      go(i + 1);
-      used.delete(v);
-      used.delete(w);
-      pick2[k] = false;
-      n--;
-    }
-    go(i + 1);
-  };
-  go(0);
-  return best;
-}
-
-var OBJECTS = {
-  32768: "CDXML",
-  32769: "page",
-  32770: "group",
-  32771: "fragment",
-  32772: "n",
-  32773: "b",
-  32774: "t",
-  32775: "graphic",
-  32776: "curve",
-  32777: "embeddedobject",
-  32778: "altgroup",
-  32779: "templategrid",
-  32780: "regnum",
-  32781: "scheme",
-  32782: "step",
-  32783: "objectdefinition",
-  32784: "spectrum",
-  32785: "objecttag",
-  32787: "sequence",
-  32788: "crossreference",
-  32789: "splitter",
-  32790: "table",
-  32791: "bracketedgroup",
-  32792: "bracketattachment",
-  32793: "crossingbond",
-  32794: "border",
-  32795: "geometry",
-  32796: "constraint",
-  32797: "tlcplate",
-  32798: "tlclane",
-  32799: "tlcspot",
-  32800: "chemicalproperty",
-  32801: "arrow",
-  32802: "stoichiometrygrid",
-  32803: "sgcomponent",
-  32804: "sgdatum",
-  32805: "bioshape",
-  32806: "plasmidmap",
-  32807: "plasmidmarker",
-  32808: "plasmidregion",
-  32809: "rlogic",
-  32810: "rlogicitem",
-  32811: "annotation",
-  32812: "gepplate",
-  32813: "gepband",
-  32814: "marker",
-  32815: "geplane",
-  32816: "DocumentProperties",
-  32817: "Property",
-  32818: "ColoredMolecularArea"
-};
-var PROPS = [
-  [1, "CreationUserName", "raw"],
-  [2, "CreationDate", "raw"],
-  [3, "CreationProgram", "str"],
-  [4, "ModificationUserName", "raw"],
-  [5, "ModificationDate", "raw"],
-  [6, "ModificationProgram", "raw"],
-  [8, "Name", "str"],
-  [9, "Comment", "str"],
-  [10, "Z", "i16"],
-  [11, "RegistryNumber", "raw"],
-  [12, "RegistryAuthority", "raw"],
-  [13, "", "raw"],
-  [14, "RepresentsProperty", "represent"],
-  [15, "IgnoreWarnings", "flag"],
-  [16, "Warning", "str"],
-  [17, "Visible", "bool"],
-  [18, "Transparent", "flag"],
-  [19, "SupersededBy", "i32"],
-  [20, "ShowPerspective", "bool"],
-  [256, "FontTable", "fonttable"],
-  [512, "p", "p2"],
-  [513, "xyz", "p3"],
-  [514, "extent", "p2"],
-  [515, "extent3D", "raw"],
-  [516, "BoundingBox", "rect"],
-  [517, "RotationAngle", "i32"],
-  [518, "BoundsInParent", "rect"],
-  [519, "Head3D", "p3"],
-  [520, "Tail3D", "p3"],
-  [521, "TopLeft", "p2"],
-  [522, "TopRight", "p2"],
-  [523, "BottomRight", "p2"],
-  [524, "BottomLeft", "p2"],
-  [525, "Center3D", "p3"],
-  [526, "MajorAxisEnd3D", "p3"],
-  [527, "MinorAxisEnd3D", "p3"],
-  [768, "ColorTable", "colortable"],
-  [769, "color", "u16"],
-  [770, "bgcolor", "u16"],
-  [771, "FadePercent", "i16"],
-  [774, "alpha", "alpha"],
-  [775, "bgalpha", "alpha"],
-  [776, "highlightColor", "u16"],
-  [1024, "NodeType", "e16", "0=Unspecified,1=Element,2=ElementList,3=ElementListNickname,4=Nickname,5=Fragment,6=Formula,7=GenericNickname,8=AnonymousAlternativeGroup,9=NamedAlternativeGroup,10=MultiAttachment,11=VariableAttachment,12=ExternalConnectionPoint,13=LinkNode,14=Monomer"],
-  [1025, "LabelDisplay", "e8", "0=Auto,1=Left,2=Center,3=Right,4=Above,5=Below,6=Best"],
-  [1026, "Element", "u16"],
-  [1027, "ElementList", "elist"],
-  [1028, "NodeFormula", "raw"],
-  [1056, "Isotope", "i16"],
-  [1057, "Charge", "charge"],
-  [1058, "Radical", "e8", "0=None,1=Singlet,2=Doublet,3=Triplet"],
-  [1059, "FreeSites", "i16"],
-  [1060, "ImplicitHydrogens", "flag"],
-  [1061, "RingBondCount", "e8", "-1=Unspecified,0=NoRingBonds,1=AsDrawn,2=SimpleRing,3=Fusion,4=SpiroOrHigher"],
-  [1062, "UnsaturatedBonds", "e8", "0=Unspecified,1=MustBeAbsent,2=MustBePresent"],
-  [1063, "RxnChange", "flag"],
-  [1064, "RxnStereo", "e8", "0=Unspecified,1=Inversion,2=Retention"],
-  [1065, "AbnormalValence", "flag"],
-  [1067, "NumHydrogens", "u16"],
-  [1070, "HDot", "i16"],
-  [1071, "HDash", "i16"],
-  [1072, "Geometry", "e8", "0=Unknown,1=1,2=Linear,3=Bent,4=TrigonalPlanar,5=TrigonalPyramidal,6=SquarePlanar,7=Tetrahedral,8=TrigonalBipyramidal,9=SquarePyramidal,10=5,11=Octahedral,12=6,13=7,14=8,15=9,16=10"],
-  [1073, "BondOrdering", "ids"],
-  [1074, "Attachments", "attachments"],
-  [1075, "GenericNickname", "plain"],
-  [1076, "AltGroupID", "i32"],
-  [1077, "SubstituentsUpTo", "i8"],
-  [1078, "SubstituentsExactly", "i8"],
-  [1079, "AS", "e8", "0=U,1=N,2=R,3=S,4=r,5=s,6=u"],
-  [1080, "Translation", "e8", "0=Equal,1=Broad,2=Narrow,3=Any"],
-  [1081, "AtomNumber", "plain"],
-  [1082, "ShowAtomQuery", "bool"],
-  [1083, "ShowAtomStereo", "bool"],
-  [1084, "ShowAtomNumber", "bool"],
-  [1085, "LinkCountLow", "u16"],
-  [1086, "LinkCountHigh", "u16"],
-  [1087, "IsotopicAbundance", "e8", "0=Unspecified,1=Any,2=Natural,3=Enriched,4=Deficient,5=Nonnatural"],
-  [1088, "ExternalConnectionType", "e8", "0=Unspecified,1=Diamond,2=Star,3=PolymerBead,4=Wavy,5=Residue,6=Peptide,7=DNA,8=RNA,9=Terminus,10=Sulfide,11=Nucleotide,12=UnlinkedBranch"],
-  [1089, "GenericList", "glist"],
-  [1090, "ShowTerminalCarbonLabels", "bool"],
-  [1091, "ShowNonTerminalCarbonLabels", "bool"],
-  [1092, "HideImplicitHydrogens", "bool"],
-  [1093, "ShowAtomEnhancedStereo", "bool"],
-  [1094, "EnhancedStereoType", "e8", "0=Unspecified,1=None,2=Absolute,3=Or,4=And"],
-  [1095, "EnhancedStereoGroupNum", "i16"],
-  [1096, "NeedsClean", "flag"],
-  [1097, "ResidueID", "plain"],
-  [1098, "ShowResidueID", "bool"],
-  [1099, "ExternalConnectionNum", "i8"],
-  [1280, "Racemic", "raw"],
-  [1281, "Absolute", "raw"],
-  [1282, "Relative", "raw"],
-  [1283, "Formula", "raw"],
-  [1284, "Weight", "raw"],
-  [1285, "ConnectionOrder", "ids"],
-  [1286, "SequenceType", "e8", "0=Unknown,1=Peptide,2=Peptide1,3=Peptide3,4=DNA,5=RNA,6=Biopolymer"],
-  [1536, "Order", "order", "1=1,2=2,4=3,8=4,16=5,32=6,64=0.5,128=1.5,256=2.5,512=3.5,1024=4.5,2048=5.5,4096=dative,8192=ionic,16384=hydrogen,32768=threecenter"],
-  [1537, "Display", "e16", "0=Solid,1=Dash,2=Hash,3=WedgedHashBegin,4=WedgedHashEnd,5=Bold,6=WedgeBegin,7=WedgeEnd,8=Wavy,9=HollowWedgeBegin,10=HollowWedgeEnd,11=WavyWedgeBegin,12=WavyWedgeEnd,13=Dot,14=DashDot,19=DottedHydrogen"],
-  [1538, "Display2", "e16", "0=Solid,1=Dash,2=Hash,3=WedgedHashBegin,4=WedgedHashEnd,5=Bold,6=WedgeBegin,7=WedgeEnd,8=Wavy,9=HollowWedgeBegin,10=HollowWedgeEnd,11=WavyWedgeBegin,12=WavyWedgeEnd,13=Dot,14=DashDot,19=DottedHydrogen"],
-  [1539, "DoublePosition", "e16", "256=Center,257=Right,258=Left,0=Center,1=Right,2=Left"],
-  [1540, "B", "i32"],
-  [1541, "E", "i32"],
-  [1542, "Topology", "e8", "0=Unspecified,1=Ring,2=Chain,3=RingOrChain"],
-  [1543, "RxnParticipation", "e8", "0=Unspecified,1=ReactionCenter,2=MakeOrBreak,3=ChangeType,4=MakeAndChange,5=NotReactionCenter,6=NoChange,7=Unmapped"],
-  [1544, "BeginAttach", "i8"],
-  [1545, "EndAttach", "i8"],
-  [1546, "BS", "e8", "0=U,1=N,2=E,3=Z"],
-  [1547, "BondCircularOrdering", "ids"],
-  [1548, "ShowBondQuery", "bool"],
-  [1549, "ShowBondStereo", "bool"],
-  [1550, "CrossingBonds", "ids"],
-  [1551, "ShowBondRxn", "bool"],
-  [1552, "Connectivity", "e16", "0=Unspecified,1=Linear,2=Bridged,3=Staggered,4=Cyclic"],
-  [1553, "BeginExternalNum", "i8"],
-  [1554, "EndExternalNum", "i8"],
-  [1792, "Text", "text"],
-  [1793, "Justification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
-  [1794, "LineHeight", "lh"],
-  [1795, "WordWrapWidth", "wrap"],
-  [1796, "LineStarts", "linestarts"],
-  [1797, "LabelAlignment", "e8", "0=Auto,1=Left,2=Center,3=Right,4=Above,5=Below,6=Best"],
-  [1798, "LabelLineHeight", "lh"],
-  [1799, "CaptionLineHeight", "lh"],
-  [1800, "InterpretChemically", "bool"],
-  [1801, "", "utf8"],
-  [2048, "MacPrintInfo", "hex"],
-  [2049, "WinPrintInfo", "raw"],
-  [2050, "PrintMargins", "rect"],
-  [2051, "ChainAngle", "angle"],
-  [2052, "BondSpacing", "spacing"],
-  [2053, "BondLength", "coord"],
-  [2054, "BoldWidth", "coord"],
-  [2055, "LineWidth", "coord"],
-  [2056, "MarginWidth", "coord"],
-  [2057, "HashSpacing", "coord"],
-  [2058, "", "labelstyle"],
-  [2059, "", "captionstyle"],
-  [2060, "CaptionJustification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
-  [2061, "FractionalWidths", "bool"],
-  [2062, "Magnification", "u16"],
-  [2063, "WidthPages", "u16"],
-  [2064, "HeightPages", "u16"],
-  [2065, "DrawingSpace", "e8", "1=poster"],
-  [2066, "Width", "coord"],
-  [2067, "Height", "coord"],
-  [2068, "PageOverlap", "coord"],
-  [2069, "Header", "str"],
-  [2070, "HeaderPosition", "coord"],
-  [2071, "Footer", "str"],
-  [2072, "FooterPosition", "coord"],
-  [2073, "PrintTrimMarks", "flag"],
-  [2074, "LabelFont", "style"],
-  [2075, "CaptionFont", "style"],
-  [2076, "LabelSize", "style"],
-  [2077, "CaptionSize", "style"],
-  [2078, "LabelFace", "style"],
-  [2079, "CaptionFace", "style"],
-  [2080, "LabelColor", "style"],
-  [2081, "CaptionColor", "style"],
-  [2082, "BondSpacingAbs", "coord"],
-  [2083, "LabelJustification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
-  [2084, "FixInPlaceExtent", "p2"],
-  [2085, "Side", "e16", "0=undefined,1=top,2=left,3=bottom,4=right"],
-  [2086, "FixInPlaceGap", "p2"],
-  [2087, "CartridgeData", "plain"],
-  [2088, "AminoAcidTermini", "b8", "1=HOH,2=NH2COOH"],
-  [2089, "ShowSequenceTermini", "bool"],
-  [2090, "ShowSequenceBonds", "bool"],
-  [2091, "ResidueWrapCount", "i8"],
-  [2092, "ResidueBlockCount", "i8"],
-  [2093, "", "raw"],
-  [2094, "", "raw"],
-  [2095, "BondSpacingType", "raw"],
-  [2096, "", "raw"],
-  [2097, "", "raw"],
-  [2098, "ShowSequenceUnlinkedBranches", "bool"],
-  [2099, "MonomerRenderingStyle", "str"],
-  [2304, "WindowIsZoomed", "flag"],
-  [2305, "WindowPosition", "p2"],
-  [2306, "WindowSize", "p2"],
-  [2560, "GraphicType", "e16", "0=Undefined,1=Line,2=Arc,3=Rectangle,4=Oval,5=Orbital,6=Bracket,7=Symbol"],
-  [2561, "LineType", "b16", "0=Solid,1=Dashed,2=Bold,4=Wavy"],
-  [2562, "ArrowType", "e16", "0=NoHead,1=HalfHead,2=FullHead,4=Resonance,8=Equilibrium,16=Hollow,32=RetroSynthetic"],
-  [2563, "RectangleType", "b16", "0=Plain,1=RoundEdge,2=Shadow,4=Shaded,8=Filled,16=Dashed,32=Bold"],
-  [2564, "OvalType", "b16", "1=Circle,2=Shaded,4=Filled,8=Dashed,16=Bold,32=Shadowed"],
-  [2565, "OrbitalType", "e16", "0=s,1=oval,2=lobe,3=p,4=hybridPlus,5=hybridMinus,6=dz2Plus,7=dz2Minus,8=dxy,256=sShaded,257=ovalShaded,258=lobeShaded,259=pShaded,512=sFilled,513=ovalFilled,514=lobeFilled,515=pFilled,516=hybridPlusFilled,517=hybridMinusFilled,518=dz2PlusFilled,519=dz2MinusFilled,520=dxyFilled"],
-  [2566, "BracketType", "e16", "0=RoundPair,1=SquarePair,2=CurlyPair,3=Square,4=Curly,5=Round"],
-  [2567, "SymbolType", "e16", "0=LonePair,1=Electron,2=RadicalCation,3=RadicalAnion,4=CirclePlus,5=CircleMinus,6=Dagger,7=DoubleDagger,8=Plus,9=Minus,10=Racemic,11=Absolute,12=Relative,13=LonePairBar"],
-  [2568, "CurveType", "i16"],
-  [2592, "HeadSize", "i16"],
-  [2593, "AngularSize", "deg10"],
-  [2594, "LipSize", "i16"],
-  [2595, "CurvePoints", "curve"],
-  [2596, "BracketUsage", "e16", "0=Unspecified,18=Anypolymer,13=Component,6=Copolymer,7=CopolymerAlternating,9=CopolymerBlock,8=CopolymerRandom,10=Crosslink,17=Generic,11=Graft,5=Mer,15=MixtureOrdered,14=MixtureUnordered,12=Modification,4=Monomer,16=MultipleGroup,3=SRU"],
-  [2597, "PolymerRepeatPattern", "e16", "0=HeadToTail,1=HeadToHead,2=EitherUnknown"],
-  [2598, "PolymerFlipType", "e16", "0=Unspecified,1=NoFlip,2=Flip"],
-  [2599, "BracketedObjectIDs", "ids"],
-  [2600, "RepeatCount", "f64"],
-  [2601, "ComponentOrder", "i16"],
-  [2602, "SRULabel", "str"],
-  [2603, "GraphicID", "i32"],
-  [2604, "BondID", "i32"],
-  [2605, "InnerAtomID", "i32"],
-  [2606, "CurvePoints3D", "raw"],
-  [2607, "ArrowheadType", "e16", "0=Unspecified,1=Solid,2=Hollow,3=Angle"],
-  [2608, "ArrowheadCenterSize", "i16"],
-  [2609, "ArrowheadWidth", "i16"],
-  [2610, "ShadowSize", "i16"],
-  [2611, "ArrowShaftSpacing", "i16"],
-  [2612, "ArrowEquilibriumRatio", "i16"],
-  [2613, "ArrowheadHead", "e16", "0=Unspecified,1=None,2=Full,3=HalfLeft,4=HalfRight"],
-  [2614, "ArrowheadTail", "e16", "0=Unspecified,1=None,2=Full,3=HalfLeft,4=HalfRight"],
-  [2615, "FillType", "e16", "0=Unspecified,1=None,2=Solid,4=Shaded"],
-  [2616, "CurveSpacing", "i16"],
-  [2617, "Closed", "flag"],
-  [2618, "Dipole", "flag"],
-  [2619, "NoGo", "e8", "0=Unspecified,1=None,2=Cross,3=Hash"],
-  [2620, "CornerRadius", "i16"],
-  [2621, "FrameType", "b16", "0=Unspecified,1=None,2=Plain,4=RoundEdge,8=Shadow,16=Shaded,32=Filled,64=Dashed,128=Bold"],
-  [2622, "ArrowSource", "i16"],
-  [2623, "ArrowTarget", "i16"],
-  [2624, "IsSmartReactionArrow", "flag"],
-  [2656, "Edition", "raw"],
-  [2657, "EditionAlias", "raw"],
-  [2658, "MacPICT", "hex"],
-  [2659, "WindowsMetafile", "hex"],
-  [2660, "OLEObject", "hex"],
-  [2661, "EnhancedMetafile", "hex"],
-  [2662, "CompressedMacPICT", "hex"],
-  [2663, "CompressedWindowsMetafile", "hex"],
-  [2664, "CompressedOLEObject", "hex"],
-  [2665, "CompressedEnhancedMetafile", "hex"],
-  [2666, "UncompressedMacPICTSize", "i32"],
-  [2667, "UncompressedWindowsMetafileSize", "i32"],
-  [2668, "UncompressedOLEObjectSize", "i32"],
-  [2669, "UncompressedEnhancedMetafileSize", "i32"],
-  [2670, "GIF", "hex"],
-  [2671, "TIFF", "hex"],
-  [2672, "PNG", "hex"],
-  [2673, "JPEG", "hex"],
-  [2674, "BMP", "hex"],
-  [2675, "PDF", "hex"],
-  [2688, "XSpacing", "f64"],
-  [2689, "XLow", "f64"],
-  [2690, "XType", "e16", "0=Unknown,1=Wavenumbers,2=Microns,3=Hertz,4=MassUnits,5=PartsPerMillion,6=Other"],
-  [2691, "YType", "e16", "0=Unknown,1=Absorbance,2=Transmittance,3=PercentTransmittance,4=Other,5=ArbitraryUnits"],
-  [2692, "XAxisLabel", "str"],
-  [2693, "YAxisLabel", "str"],
-  [2694, "", "spectrum"],
-  [2695, "Class", "e16", "0=Unknown,1=Chromatogram,2=Infrared,3=UVVis,4=XRayDiffraction,5=MassSpectrum,6=NMR,7=Raman,8=Fluorescence,9=Atomic"],
-  [2696, "YLow", "f64"],
-  [2697, "YScale", "f64"],
-  [2720, "OriginFraction", "f64"],
-  [2721, "SolventFrontFraction", "f64"],
-  [2722, "ShowOrigin", "flag"],
-  [2723, "ShowSolventFront", "flag"],
-  [2724, "ShowBorders", "flag"],
-  [2725, "ShowSideTicks", "flag"],
-  [2736, "Rf", "f64"],
-  [2737, "Tail", "i32"],
-  [2738, "ShowRf", "flag"],
-  [2739, "ShowScale", "flag"],
-  [2740, "UnitID", "i32"],
-  [2741, "StartRange", "i32"],
-  [2742, "EndRange", "i32"],
-  [2743, "ShowValue", "flag"],
-  [2744, "BandValue", "i32"],
-  [2745, "LabelsAngle", "i32"],
-  [2746, "AxisWidth", "f64"],
-  [2752, "BioShapeType", "e16", "0=Undefined,1=1SubstrateEnzyme,2=2SubstrateEnzyme,3=Receptor,4=GProteinAlpha,5=GProteinBeta,6=GProteinGamma,7=Immunoglobin,8=IonChannel,9=EndoplasmicReticulum,10=Golgi,11=MembraneLine,12=MembraneArc,13=MembraneEllipse,14=MembraneMicelle,15=DNA,16=HelixProtein,17=Mitochondrion,18=Cloud,19=tRNA,20=RibosomeA,21=RibosomeB"],
-  [2753, "EnzymeReceptorSize", "coord"],
-  [2754, "NeckWidth", "coord"],
-  [2755, "CylinderWidth", "coord"],
-  [2756, "CylinderHeight", "coord"],
-  [2757, "CylinderDistance", "coord"],
-  [2758, "PipeWidth", "coord"],
-  [2759, "HelixProteinExtra", "coord"],
-  [2760, "MembraneElementSize", "coord"],
-  [2761, "MembraneStartAngle", "angle"],
-  [2762, "MembraneEndAngle", "angle"],
-  [2763, "DNAWaveLength", "coord"],
-  [2764, "DNAWaveWidth", "coord"],
-  [2765, "DNAWaveOffset", "coord"],
-  [2766, "DNAWaveHeight", "coord"],
-  [2767, "GproteinUpperHeight", "coord"],
-  [2816, "TextFrame", "rect"],
-  [2817, "GroupFrame", "rect"],
-  [2818, "Valence", "i16"],
-  [2944, "GeometricFeature", "e8", "0=Undefined,1=PointFromPointPointDistance,2=PointFromPointPointPercentage,3=PointFromPointNormalDistance,4=LineFromPoints,5=PlaneFromPoints,6=PlaneFromPointLine,7=CentroidFromPoints,8=NormalFromPointPlane"],
-  [2945, "RelationValue", "f64"],
-  [2946, "BasisObjects", "ids"],
-  [2947, "ConstraintType", "e8", "0=Undefined,1=Distance,2=Angle,3=ExclusionSphere"],
-  [2948, "ConstraintMin", "f64"],
-  [2949, "ConstraintMax", "f64"],
-  [2950, "IgnoreUnconnectedAtoms", "flag"],
-  [2951, "DihedralIsChiral", "flag"],
-  [2952, "PointIsDirected", "flag"],
-  [2992, "ChemicalPropertyType", "ids"],
-  [2993, "ChemicalPropertyDisplayID", "i32"],
-  [2994, "ChemicalPropertyIsActive", "flag"],
-  [2996, "ChemPropName", "str"],
-  [2997, "ChemPropFormula", "str"],
-  [2998, "ChemPropExactMass", "str"],
-  [2999, "ChemPropMolWt", "str"],
-  [3e3, "ChemPropMOverZ", "str"],
-  [3001, "ChemPropAnalysis", "str"],
-  [3002, "ChemPropBoilingPt", "str"],
-  [3003, "ChemPropMeltingPt", "str"],
-  [3004, "ChemPropCritTemp", "str"],
-  [3005, "ChemPropCritPres", "str"],
-  [3006, "ChemPropCritVol", "str"],
-  [3007, "ChemPropGibbs", "str"],
-  [3008, "ChemPropLogP", "str"],
-  [3009, "ChemPropMR", "str"],
-  [3010, "ChemPropHenry", "str"],
-  [3011, "ChemPropEForm", "str"],
-  [3012, "ChemProptPSA", "str"],
-  [3013, "ChemPropCLogP", "str"],
-  [3014, "ChemPropCMR", "str"],
-  [3015, "ChemPropLogS", "str"],
-  [3016, "ChemPropPKa", "str"],
-  [3017, "ChemPropID", "str"],
-  [3018, "ChemPropFragmentLabel", "str"],
-  [3072, "ReactionStepAtomMap", "ids"],
-  [3073, "ReactionStepReactants", "ids"],
-  [3074, "ReactionStepProducts", "ids"],
-  [3075, "ReactionStepPlusses", "ids"],
-  [3076, "ReactionStepArrows", "ids"],
-  [3077, "ReactionStepObjectsAboveArrow", "ids"],
-  [3078, "ReactionStepObjectsBelowArrow", "ids"],
-  [3079, "ReactionStepAtomMapManual", "ids"],
-  [3080, "ReactionStepAtomMapAuto", "ids"],
-  [3081, "RxnAutonumberStyle", "e8", "2=Alpha,1=Arabic,0=Roman"],
-  [3082, "RxnAutonumberConditions", "bool"],
-  [3083, "RxnAutonumberStart", "u16"],
-  [3084, "RxnAutonumberFormat", "str"],
-  [3328, "TagType", "e16", "0=Unknown,1=Double,2=Long,3=String"],
-  [3331, "Tracking", "bool"],
-  [3332, "Persistent", "bool"],
-  [3333, "Value", "tagvalue"],
-  [3334, "PositioningType", "e8", "0=auto,1=angle,2=offset,3=absolute"],
-  [3335, "PositioningAngle", "angle"],
-  [3336, "PositioningOffset", "p2"],
-  [3584, "SequenceIdentifier", "plain"],
-  [3840, "CrossReferenceContainer", "plain"],
-  [3841, "CrossReferenceDocument", "plain"],
-  [3842, "CrossReferenceIdentifier", "plain"],
-  [3843, "CrossReferenceSequence", "plain"],
-  [4096, "PaneHeight", "i32"],
-  [4097, "NumRows", "i16"],
-  [4098, "NumColumns", "i16"],
-  [4352, "Integral", "bool"],
-  [4608, "SGDataType", "u16"],
-  [4609, "SGPropertyType", "u16"],
-  [4610, "SGDataValue", "sgvalue"],
-  [4611, "ComponentIsReactant", "flag"],
-  [4612, "ComponentIsHeader", "flag"],
-  [4613, "IsHidden", "flag"],
-  [4614, "IsReadOnly", "flag"],
-  [4615, "IsEdited", "flag"],
-  [4616, "ComponentReferenceID", "i16"],
-  [4864, "NumberBasePairs", "i32"],
-  [4865, "MarkerStart", "raw"],
-  [4866, "MarkerOffset", "i32"],
-  [4867, "MarkerAngle", "i32"],
-  [4868, "RegionStart", "i32"],
-  [4869, "RegionEnd", "i32"],
-  [4870, "RegionOffset", "i32"],
-  [4871, "RingRadius", "i32"],
-  [5120, "RLogicGroup", "plain"],
-  [5121, "RLogicOccurrence", "plain"],
-  [5122, "RLogicRestH", "flag"],
-  [5123, "RLogicIfThenGroup", "plain"],
-  [5376, "Keyword", "str"],
-  [5377, "Content", "str"],
-  [5632, "Rule", "e8", "0=Optional,1=Recommended,2=Required"],
-  [5633, "Type", "e8", "0=String,1=Integer,2=Float"],
-  [8176, "SplitterPositions", "ids"],
-  [8177, "PageDefinition", "e8", "0=Undefined,1=Center,2=TL4,3=IDTerm,4=FlushLeft,5=FlushRight,6=Reaction1,7=Reaction2,8=MulticolumnTL4,9=MulticolumnNonTL4,10=UserDefined"]
-];
-var CHARSETS = "0=Unknown,37=EBCDICOEM,437=MSDOSUS,500=EBCDIC500V1,708=ASMO-708,709=ArabicASMO449P,710=ArabicTransparent,720=DOS-720,737=Greek437G,775=cp775,850=windows-850,852=ibm852,855=cp855,857=cp857,860=cp860,861=cp861,862=DOS-862,863=cp863,864=cp864,865=cp865,866=cp866,869=cp869,874=windows-874,875=EBCDIC,932=shift_jis,936=gb2312,949=ks_c_5601-1987,950=big5,1200=iso-10646,1250=windows-1250,1251=windows-1251,1252=iso-8859-1,1253=iso-8859-7,1254=iso-8859-9,1255=windows-1255,1256=windows-1256,1257=windows-1257,1258=windows-1258,1361=windows-1361,10000=x-mac-roman,10001=x-mac-japanese,10002=x-mac-tradchinese,10003=x-mac-korean,10004=x-mac-arabic,10005=x-mac-hebrew,10006=x-mac-greek,10007=x-mac-cyrillic,10008=x-mac-reserved,10009=x-mac-devanagari,10010=x-mac-gurmukhi,10011=x-mac-gujarati,10012=x-mac-oriya,10013=x-mac-nengali,10014=x-mac-tamil,10015=x-mac-telugu,10016=x-mac-kannada,10017=x-mac-Malayalam,10018=x-mac-sinhalese,10019=x-mac-burmese,10020=x-mac-khmer,10021=x-mac-thai,10022=x-mac-lao,10023=x-mac-georgian,10024=x-mac-armenian,10025=x-mac-simpChinese,10026=x-mac-tibetan,10027=x-mac-mongolian,10028=x-mac-ethiopic,10029=x-mac-ce,10030=x-mac-vietnamese,10031=x-mac-extArabic,10032=x-mac-uninterpreted,10033=x-mac-symbol,10034=x-mac-dingbats,10035=x-mac-croatian,10036=x-mac-romanian,10037=x-mac-celtic,10038=x-mac-gaelic,10039=x-mac-keyboard-glyphs,10079=x-mac-icelandic,10081=x-mac-turkish,65001=utf-8";
-
-var charsets = new Map(CHARSETS.split(",").map((pair2) => {
-  const k = pair2.indexOf("=");
-  return [Number(pair2.slice(0, k)), pair2.slice(k + 1)];
-}));
-var charsetCode = new Map([...charsets].map(([code, name]) => [name, code]));
-var LABELS = {
-  1e4: "macintosh",
-  1252: "windows-1252",
-  1250: "windows-1250",
-  1251: "windows-1251",
-  1253: "windows-1253",
-  1254: "windows-1254",
-  1255: "windows-1255",
-  1256: "windows-1256",
-  1257: "windows-1257",
-  1258: "windows-1258",
-  874: "windows-874",
-  932: "shift_jis",
-  936: "gbk",
-  949: "euc-kr",
-  950: "big5",
-  866: "ibm866",
-  10007: "x-mac-cyrillic",
-  65001: "utf-8",
-  1200: "utf-8"
-};
-var decoders = /* @__PURE__ */ new Map();
-function decoder(label) {
-  let d = decoders.get(label);
-  if (!d) {
-    try {
-      d = new TextDecoder(label);
-    } catch {
-      d = new TextDecoder("macintosh");
-    }
-    decoders.set(label, d);
-  }
-  return d;
-}
-var byteTables = /* @__PURE__ */ new Map();
-function legacyByte(ch, charset) {
-  const c = ch.codePointAt(0);
-  if (c < 128) return c;
-  let t = byteTables.get(charset);
-  if (!t) {
-    t = /* @__PURE__ */ new Map();
-    const d = decoder(LABELS[charset] ?? "macintosh");
-    for (let b = 128; b < 256; b++) {
-      const x = d.decode(new Uint8Array([b]));
-      if (x.length === 1 && x !== "\uFFFD") t.set(x, b);
-    }
-    byteTables.set(charset, t);
-  }
-  return t.get(ch);
-}
-var SYMBOL = " !\u2200#\u2203%&\u220B()\u2217+,\u2212./0123456789:;<=>?\u2245\u0391\u0392\u03A7\u0394\u0395\u03A6\u0393\u0397\u0399\u03D1\u039A\u039B\u039C\u039D\u039F\u03A0\u0398\u03A1\u03A3\u03A4\u03A5\u03C2\u03A9\u039E\u03A8\u0396[\u2234]\u22A5_\u203E\u03B1\u03B2\u03C7\u03B4\u03B5\u03C6\u03B3\u03B7\u03B9\u03D5\u03BA\u03BB\u03BC\u03BD\u03BF\u03C0\u03B8\u03C1\u03C3\u03C4\u03C5\u03D6\u03C9\u03BE\u03C8\u03B6{|}\u223C" + " ".repeat(33) + "\u20AC\u03D2\u2032\u2264\u2044\u221E\u0192\u2663\u2666\u2665\u2660\u2194\u2190\u2191\u2192\u2193\xB0\xB1\u2033\u2265\xD7\u221D\u2202\u2022\xF7\u2260\u2261\u2248\u2026\u23D0\u23AF\u21B5\u2135\u2111\u211C\u2118\u2297\u2295\u2205\u2229\u222A\u2283\u2287\u2284\u2282\u2286\u2208\u2209\u2220\u2207\xAE\xA9\u2122\u220F\u221A\u22C5\xAC\u2227\u2228\u21D4\u21D0\u21D1\u21D2\u21D3\u25CA\u3008\xAE\xA9\u2122\u2211\u239B\u239C\u239D\u23A1\u23A2\u23A3\u23A7\u23A8\u23A9\u23AA \u3009\u222B\u2320\u23AE\u2321\u239E\u239F\u23A0\u23A4\u23A5\u23A6\u23AB\u23AC\u23AD";
-var glyph = (b) => b >= 32 && b <= 254 && (b === 32 || SYMBOL[b - 32] !== " ") ? SYMBOL[b - 32] : void 0;
-var SYMBOL_FONTS = ["symbol", "symbolmt", "standardsymbolsps", "standardsyml"];
-var isSymbolFont = (name) => !!name && SYMBOL_FONTS.includes(name.toLowerCase().replace(/[\s-]/g, ""));
-function symbolText(text, charset) {
-  let out = "", missing = 0;
-  const windows = LABELS[charset]?.startsWith("windows-");
-  for (const ch of text) {
-    const c = ch.codePointAt(0);
-    if (c < 32 || c === 127) {
-      out += ch;
-      continue;
-    }
-    const b = c < 128 ? c : c >= 61472 && c <= 61695 ? c - 61440 : windows ? legacyByte(ch, charset) : void 0;
-    if (b === void 0) {
-      out += ch;
-      continue;
-    }
-    const g = glyph(b);
-    if (g === void 0) missing++;
-    out += g ?? ch;
-  }
-  return { text: out, missing };
-}
+<!doctype html><!-- Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles. --><meta charset="utf-8"><body style="margin:0;background:#fff"><svg xmlns="http://www.w3.org/2000/svg"></svg><script type="module">// reaction-draw Octet adapter page.  Contains code compiled from Octet Draw (https://github.com/SamChemMan/Octet-Draw), commit 934719abf213e0a8c9725256338bcbc0f305cab6, licensed under the Apache License, Version 2.0; see third_party/octet-draw/NOTICE.
 
 var SYMBOLS = "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og D T".split(" ");
 var ELEMENTS = new Set(SYMBOLS);
@@ -1222,6 +355,186 @@ var rNumber = (text) => {
   const m = /^R([1-9]\d?)$/.exec(text ?? "");
   return m ? Number(m[1]) : void 0;
 };
+
+var neighbours = (g) => {
+  const adj = g.atoms.map(() => []);
+  g.bonds.forEach((b, k) => {
+    adj[b.a].push({ to: b.b, k });
+    adj[b.b].push({ to: b.a, k });
+  });
+  return adj;
+};
+function rings(g) {
+  const adj = neighbours(g), out = /* @__PURE__ */ new Map();
+  g.bonds.forEach((b, k) => {
+    const back2 = /* @__PURE__ */ new Map([[b.a, -1]]), queue = [b.a];
+    for (let q = 0; q < queue.length && !back2.has(b.b); q++) for (const e of adj[queue[q]]) if (e.k !== k && !back2.has(e.to)) {
+      back2.set(e.to, queue[q]);
+      queue.push(e.to);
+    }
+    if (!back2.has(b.b)) return;
+    const ring = [];
+    for (let v = b.b; v !== -1; v = back2.get(v)) ring.push(v);
+    if (ring.length <= 20) out.set([...ring].sort((x, y) => x - y).join(","), ring);
+  });
+  return [...out.values()];
+}
+function aromaticAtoms(g) {
+  const adj = neighbours(g), found = rings(g).filter((r) => r.length >= 3 && r.length <= 8), aromatic = g.atoms.map(() => false);
+  const ringBond = new Set(found.flatMap((r) => r.map((v, i) => g.bonds.findIndex((b) => b.a === v && b.b === r[(i + 1) % r.length] || b.b === v && b.a === r[(i + 1) % r.length]))));
+  const electrons = (v, inRing) => {
+    const a = g.atoms[v], double = adj[v].find((e) => g.bonds[e.k].order === 2);
+    if (adj[v].some((e) => g.bonds[e.k].order === 3) || adj[v].filter((e) => g.bonds[e.k].order === 2).length > 1) return void 0;
+    if (double) {
+      if (inRing.has(double.to)) return 1;
+      if (aromatic[double.to] && ringBond.has(double.k)) return 1;
+      return ["O", "N", "S"].includes(g.atoms[double.to].el) && ["C", "N", "S", "P"].includes(a.el) ? 0 : void 0;
+    }
+    if (a.el === "C") return a.charge < 0 ? 2 : a.charge > 0 ? 0 : void 0;
+    if (a.el === "B") return 0;
+    if (["N", "P"].includes(a.el)) return a.charge === 0 && adj[v].length + a.h === 3 ? 2 : void 0;
+    if (["O", "S", "Se", "Te"].includes(a.el)) return a.charge === 0 && adj[v].length + a.h === 2 ? 2 : void 0;
+    return void 0;
+  };
+  const huckel = (atoms) => {
+    const inRing = new Set(atoms);
+    let total = 0;
+    for (const v of atoms) {
+      const e = electrons(v, inRing);
+      if (e === void 0) return false;
+      total += e;
+    }
+    return total % 4 === 2;
+  };
+  const fused = found.flatMap((r, i) => found.slice(i + 1).filter((s) => s.filter((v) => r.includes(v)).length >= 2).map((s) => [.../* @__PURE__ */ new Set([...r, ...s])]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const r of [...found, ...fused]) {
+      if (r.every((v) => aromatic[v]) || !huckel(r)) continue;
+      r.forEach((v) => {
+        aromatic[v] = true;
+      });
+      changed = true;
+    }
+  }
+  return aromatic;
+}
+function kekulise(edges, order) {
+  const can = new Set(order), at = /* @__PURE__ */ new Map();
+  edges.forEach(([a, b], k) => {
+    for (const v of [a, b]) at.set(v, [...at.get(v) ?? [], k]);
+  });
+  const used = /* @__PURE__ */ new Set(), pick2 = edges.map(() => false), perfect = Math.floor(order.length / 2);
+  let best = [...pick2], bestN = -1, n = 0, steps = 0;
+  const go = (i) => {
+    if (bestN === perfect || ++steps > 5e4) return;
+    if (i === order.length) {
+      if (n > bestN) {
+        bestN = n;
+        best = [...pick2];
+      }
+      return;
+    }
+    const v = order[i];
+    if (!used.has(v)) for (const k of at.get(v) ?? []) {
+      const w = edges[k][0] === v ? edges[k][1] : edges[k][0];
+      if (used.has(w) || !can.has(w)) continue;
+      used.add(v);
+      used.add(w);
+      pick2[k] = true;
+      n++;
+      go(i + 1);
+      used.delete(v);
+      used.delete(w);
+      pick2[k] = false;
+      n--;
+    }
+    go(i + 1);
+  };
+  go(0);
+  return best;
+}
+
+var KEYS = ["bold", "italic", "underline", "script", "font", "size", "colour"];
+var sameStyle = (a, b) => KEYS.every((k) => a[k] === b[k]);
+var styleOf = (r) => Object.fromEntries(KEYS.filter((k) => r[k] !== void 0).map((k) => [k, r[k]]));
+var plainOf = (runs) => runs.map((r) => r.text).join("");
+var runsOf = (c) => c.runs?.length ? c.runs : [{ text: c.text }];
+var styled = (runs) => runs.some((r) => KEYS.some((k) => r[k] !== void 0));
+function normalise(runs) {
+  const out = [];
+  for (const r of runs) {
+    if (!r.text) continue;
+    const last = out[out.length - 1];
+    if (last && sameStyle(last, r)) out[out.length - 1] = { ...last, text: last.text + r.text };
+    else out.push({ ...r });
+  }
+  return out.length ? out : [{ text: "", ...styleOf(runs[0] ?? { text: "" }) }];
+}
+function common(runs, start, end) {
+  const picked = [];
+  let at = 0;
+  for (const r of runs) {
+    const a = at, b = at + r.text.length;
+    at = b;
+    if (start === end ? a < start && start <= b : b > start && a < end) picked.push(styleOf(r));
+  }
+  if (!picked.length) return runs.length ? styleOf(runs[0]) : {};
+  return Object.fromEntries(KEYS.filter((k) => picked.every((s) => s[k] === picked[0][k]) && picked[0][k] !== void 0).map((k) => [k, picked[0][k]]));
+}
+var without = (runs, keys) => normalise(runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k)))));
+function labelStyle(runs) {
+  const only = normalise(runs.map((r) => ({ text: r.text, ...r.bold ? { bold: true } : {}, ...r.italic ? { italic: true } : {}, ...r.underline ? { underline: true } : {}, ...r.script ? { script: r.script } : {} })));
+  const { script: _, ...all } = common(only, 0, plainOf(only).length), rest = without(only, Object.keys(all));
+  return { ...all, ...styled(rest) ? { runs: rest } : {} };
+}
+function lines(runs) {
+  const out = [[]];
+  for (const r of runs) {
+    r.text.split("\n").forEach((part, i) => {
+      if (i) out.push([]);
+      if (part) out[out.length - 1].push({ ...r, text: part });
+    });
+  }
+  return out;
+}
+function wrap(runs, max, width) {
+  const text = plainOf(runs), soft = [];
+  const measure = (a, b) => {
+    let w = 0, at2 = 0;
+    for (const r of runs) {
+      const s = Math.max(a, at2), e = Math.min(b, at2 + r.text.length);
+      if (e > s) w += width(r.text.slice(s - at2, e - at2), styleOf(r));
+      at2 += r.text.length;
+    }
+    return w;
+  };
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const end = start + line.length;
+    let from = start;
+    while (measure(from, end) > max) {
+      let brk = -1;
+      for (let i = from + 1; i < end; i++) {
+        if (text[i] !== " ") continue;
+        if (measure(from, i) <= max || brk < 0) brk = i;
+        if (measure(from, i) > max) break;
+      }
+      if (brk < 0) break;
+      soft.push(brk);
+      from = brk + 1;
+    }
+    start = end + 1;
+  }
+  if (!soft.length) return { runs, soft };
+  const breaks = new Set(soft);
+  let at = 0;
+  return { runs: runs.map((r) => {
+    const t = r.text.split("").map((ch, k) => breaks.has(at + k) ? "\n" : ch).join("");
+    at += r.text.length;
+    return { ...r, text: t };
+  }), soft };
+}
 
 var AROMATIC = 4;
 var HBOND = 10;
@@ -3014,6 +2327,703 @@ function crossing(p1, p2, q1, q2) {
   if (Math.abs(d) < 1e-9) return void 0;
   const t = cross(sub(q1, p1), s) / d, u = cross(sub(q1, p1), r) / d;
   return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98 ? [t, u] : void 0;
+}
+
+var electron = (a) => a.kind === "fishhook" || a.kind === "curved";
+function electronAppearance(a, f) {
+  if (!electron(a)) return a;
+  const scale = f.electronArrowStyle?.electron_arrow_head_scale ?? 1;
+  return scale === 1 ? a : { ...a, headSize: headOfLength(8 * scale) };
+}
+function arrowShapes2(a, f, k) {
+  return arrowShapes(electronAppearance(a, f), f, k);
+}
+
+var PAGES = {
+  A4: [210, 297],
+  A3: [297, 420],
+  A2: [420, 594],
+  A1: [594, 841],
+  A0: [841, 1189],
+  Letter: [215.9, 279.4],
+  Legal: [215.9, 355.6],
+  Tabloid: [279.4, 431.8],
+  Half: [105, 297],
+  ACS1: [82.55, 241.3],
+  ACS2: [177.8, 241.3],
+  Slide169: [190.5, 338.67],
+  Slide43: [190.5, 254]
+};
+var PAGE_NAMES = {
+  A4: "A4",
+  A3: "A3",
+  A2: "A2",
+  A1: "A1",
+  A0: "A0",
+  Letter: "US Letter",
+  Legal: "US Legal",
+  Tabloid: "Tabloid",
+  Half: "Half page",
+  ACS1: "ACS 1-column",
+  ACS2: "ACS 2-column",
+  Slide169: "Slide 16:9",
+  Slide43: "Slide 4:3",
+  Custom: "Custom"
+};
+function pageSize(s) {
+  const [w, h] = s.page === "Custom" ? s.custom : PAGES[s.page];
+  return s.landscape ? [h, w] : [w, h];
+}
+var BACKGROUNDS = [["white", "White"], ["dark", "Dark"], ["system", "Match the system"], ["blueprint", "Engineering paper"]];
+var GRID_MM = [1, 2, 5, 10, 20];
+var GRID_IN = [3.175, 6.35, 12.7];
+var gridStepOk = (v) => v === "bond" || GRID_MM.includes(v) || GRID_IN.includes(v);
+function readGuides(v) {
+  const g = typeof v === "object" && v !== null ? v : {}, c = g.crosshair;
+  const point = Array.isArray(c) && c.length === 2 && c.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e4);
+  return { ...g.grid === true ? { grid: true } : {}, ...g.rulers === true ? { rulers: true } : {}, ...point ? { crosshair: [c[0], c[1]] } : {} };
+}
+var PRESETS = {
+  "ACS Document 1996": { bond: 14.4, line: 0.6, bold: 2, margin: 1.6, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
+  "RSC": { bond: 12.2, line: 0.45, bold: 1.6, margin: 1.25, hash: 1.75, spacing: 20, labelFont: "Arial", labelSize: 7, captionFont: "Arial", captionSize: 7 },
+  "Wiley (Angewandte)": { bond: 17, line: 0.75, bold: 2.6, margin: 2, hash: 2.6, spacing: 18, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
+  "Nature": { bond: 10.8, line: 0.6, bold: 1.56, margin: 1.19, hash: 1.7, spacing: 18, labelFont: "Arial", labelSize: 6, captionFont: "Arial", captionSize: 6 },
+  "Adv. Synth. Catal.": { bond: 17, line: 1, bold: 2, margin: 1.6, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
+  "Thieme (Synthesis, Synlett)": { bond: 17, line: 0.8, bold: 2, margin: 1.3, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
+  "Science of Synthesis": { bond: 17, line: 0.8, bold: 2, margin: 2.25, hash: 2.5, spacing: 18, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 10 },
+  "Helv. Chim. Acta": { bond: 17, line: 0.6, bold: 2, margin: 2, hash: 2, spacing: 15, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
+  "J. Chin. Chem. Soc.": { bond: 18, line: 1, bold: 2.5, margin: 2, hash: 2.5, spacing: 20, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
+  "J. Het. Chem.": { bond: 10.8, line: 0.6, bold: 2.07, margin: 1.08, hash: 1.3, spacing: 16, labelFont: "Arial", labelSize: 7, captionFont: "Arial", captionSize: 7 },
+  "Phytomedicine": { bond: 20, line: 1, bold: 1.33, margin: 1.25, hash: 3, spacing: 8, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 12 },
+  "New Document (ChemDraw)": { bond: 30, line: 1, bold: 4, margin: 2, hash: 2.7, spacing: 12, labelFont: "Arial", labelSize: 10, captionFont: "Arial", captionSize: 12 },
+  "New Slide (ChemDraw)": { bond: 30, line: 1.6, bold: 4, margin: 2, hash: 2.7, spacing: 15, labelFont: "Arial", labelSize: 12, captionFont: "Arial", captionSize: 16 }
+};
+var DEFAULT_STYLE = { preset: "ACS Document 1996", page: "A4", custom: [180, 120], landscape: false, edges: true, grid: "bond", background: "white", colour: "#000000", terminalLabels: false, carbonLabels: false, hideH: false, interpret: true, chainAngle: 120, scale: 1, ...PRESETS["ACS Document 1996"] };
+var SCALED = ["bond", "line", "bold", "margin", "hash", "labelSize", "captionSize"];
+var LIMITS = {
+  bond: [0.4, 720],
+  line: [0.01, 60],
+  bold: [0.02, 120],
+  margin: [0, 100],
+  hash: [0.05, 100],
+  labelSize: [0.1, 999],
+  captionSize: [0.1, 999]
+};
+var round = (n) => Math.round(n * 1e4) / 1e4;
+var presetAt = (name, scale) => {
+  const p = { ...PRESETS[name] };
+  for (const k of SCALED) p[k] = round(p[k] * scale);
+  return p;
+};
+var FONTS = ["Arial", "Helvetica", "Times New Roman", "Calibri", "Cambria", "Georgia"];
+var fontName = (f) => typeof f === "string" && f.trim() === f && /^[^"'\\;{}<>\u0000-\u001f]{1,64}$/.test(f);
+var fontStack = (f) => f === "Helvetica" ? "Helvetica, Arial, sans-serif" : f === "Arial" ? "Arial, Helvetica, sans-serif" : /Times|Georgia|Cambria/.test(f) ? `"${f}", "Times New Roman", serif` : `"${f}", Arial, sans-serif`;
+var HIGHLIGHT_COLOURS = [
+  ["Blue", "#2F6FED"],
+  ["Sky", "#3FA9F5"],
+  ["Cyan", "#00B8D4"],
+  ["Teal", "#12A594"],
+  ["Green", "#2BA84A"],
+  ["Lime", "#8CC63F"],
+  ["Yellow", "#F5D90A"],
+  ["Gold", "#C9A000"],
+  ["Orange", "#F28C28"],
+  ["Coral", "#F2705B"],
+  ["Red", "#E5484D"],
+  ["Crimson", "#C2185B"],
+  ["Pink", "#D6409F"],
+  ["Magenta", "#C13CC4"],
+  ["Purple", "#8E4EC6"],
+  ["Violet", "#6E56CF"],
+  ["Indigo", "#3E4BA8"],
+  ["Brown", "#9C6B3F"],
+  ["Grey", "#8B8D98"],
+  ["Slate", "#5B6B7F"]
+];
+var RING_FILLS = [...HIGHLIGHT_COLOURS, ["Mint", "#3DD68C"], ["Peach", "#FFB380"], ["Lavender", "#B4A7F5"], ["Sand", "#D9C38A"], ["Olive", "#808A2E"]];
+var METALS = "Li Na K Rb Cs Be Mg Ca Sr Ba Al Ga In Tl Sn Pb Bi Sc Ti V Cr Mn Fe Co Ni Cu Zn Y Zr Nb Mo Ru Rh Pd Ag Cd Hf Ta W Re Os Ir Pt Au Hg La Ce Sm Eu Gd Yb Lu U".split(" ");
+function presetOf(s) {
+  const same = (a, b) => typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 1e-4 + 1e-6 * Math.abs(b) : a === b;
+  return Object.keys(PRESETS).find((name) => {
+    const p = presetAt(name, s.scale ?? 1);
+    return Object.keys(p).every((k) => same(p[k], s[k]));
+  }) ?? "Custom";
+}
+function readStyle(v) {
+  const s = typeof v === "object" && v !== null ? v : {};
+  const num2 = (k, lo, hi) => typeof s[k] === "number" && s[k] >= lo && s[k] <= hi ? s[k] : DEFAULT_STYLE[k];
+  const text = (k, ok) => typeof s[k] === "string" && ok(s[k]) ? s[k] : DEFAULT_STYLE[k];
+  const style = {
+    preset: "Custom",
+    page: text("page", (t) => t in PAGES || t === "Custom"),
+    custom: Array.isArray(s.custom) && s.custom.length === 2 && s.custom.every((n) => typeof n === "number" && n >= 10 && n <= 2e3) ? [s.custom[0], s.custom[1]] : DEFAULT_STYLE.custom,
+    landscape: s.landscape === true,
+    edges: s.edges !== false,
+    grid: gridStepOk(s.grid) ? s.grid : "bond",
+    background: BACKGROUNDS.some(([b]) => b === s.background) || typeof s.background === "string" && /^#[0-9a-f]{6}$/i.test(s.background) ? s.background : "white",
+    bond: num2("bond", ...LIMITS.bond),
+    line: num2("line", ...LIMITS.line),
+    bold: num2("bold", ...LIMITS.bold),
+    margin: num2("margin", ...LIMITS.margin),
+    hash: num2("hash", ...LIMITS.hash),
+    spacing: num2("spacing", 5, 40),
+    labelFont: text("labelFont", fontName),
+    labelSize: num2("labelSize", ...LIMITS.labelSize),
+    captionFont: text("captionFont", fontName),
+    captionSize: num2("captionSize", ...LIMITS.captionSize),
+    colour: text("colour", (t) => /^#[0-9a-f]{6}$/i.test(t)),
+    terminalLabels: s.terminalLabels === true,
+    carbonLabels: s.carbonLabels === true,
+    hideH: s.hideH === true,
+    interpret: s.interpret !== false,
+    chainAngle: num2("chainAngle", 90, 179),
+    scale: num2("scale", 0.1, 10),
+    ...typeof s.purpose === "string" && /^[a-z0-9-]{1,40}$/.test(s.purpose) ? { purpose: s.purpose } : {}
+  };
+  const palette = (Array.isArray(s.palette) ? s.palette : []).flatMap((c) => {
+    const x = c;
+    return typeof x?.name === "string" && x.name.length <= 40 && typeof x.hex === "string" && /^#[0-9a-f]{6}$/i.test(x.hex) ? [{ name: x.name, hex: x.hex }] : [];
+  }).slice(0, 24);
+  return { ...style, ...palette.length ? { palette } : {}, preset: presetOf(style) };
+}
+var QUICK_STYLE = { ...DEFAULT_STYLE, edges: false };
+var COLUMNS = {
+  "ACS Document 1996": [[PAGE_NAMES.ACS1, ...PAGES.ACS1], [PAGE_NAMES.ACS2, ...PAGES.ACS2]],
+  "Nature": [["Nature 1-column", 89, 240], ["Nature 2-column", 183, 240]],
+  "RSC": [["RSC 1-column", 83, 228]]
+};
+function frameStyle(d, frame) {
+  const k = frame / (d.bond * 4 / 3);
+  const px = (pt2) => pt2 * 4 / 3 * k;
+  return {
+    bond: frame,
+    line: px(d.line),
+    bold: px(d.bold),
+    spacing: d.spacing / 100 * frame,
+    hash: px(d.hash),
+    margin: px(d.margin * 1.69 / 1.6),
+    size: px(d.labelSize),
+    labelPt: d.labelSize,
+    k,
+    terminal: d.terminalLabels,
+    carbons: d.carbonLabels,
+    hideH: d.hideH
+  };
+}
+
+var OBJECTS = {
+  32768: "CDXML",
+  32769: "page",
+  32770: "group",
+  32771: "fragment",
+  32772: "n",
+  32773: "b",
+  32774: "t",
+  32775: "graphic",
+  32776: "curve",
+  32777: "embeddedobject",
+  32778: "altgroup",
+  32779: "templategrid",
+  32780: "regnum",
+  32781: "scheme",
+  32782: "step",
+  32783: "objectdefinition",
+  32784: "spectrum",
+  32785: "objecttag",
+  32787: "sequence",
+  32788: "crossreference",
+  32789: "splitter",
+  32790: "table",
+  32791: "bracketedgroup",
+  32792: "bracketattachment",
+  32793: "crossingbond",
+  32794: "border",
+  32795: "geometry",
+  32796: "constraint",
+  32797: "tlcplate",
+  32798: "tlclane",
+  32799: "tlcspot",
+  32800: "chemicalproperty",
+  32801: "arrow",
+  32802: "stoichiometrygrid",
+  32803: "sgcomponent",
+  32804: "sgdatum",
+  32805: "bioshape",
+  32806: "plasmidmap",
+  32807: "plasmidmarker",
+  32808: "plasmidregion",
+  32809: "rlogic",
+  32810: "rlogicitem",
+  32811: "annotation",
+  32812: "gepplate",
+  32813: "gepband",
+  32814: "marker",
+  32815: "geplane",
+  32816: "DocumentProperties",
+  32817: "Property",
+  32818: "ColoredMolecularArea"
+};
+var PROPS = [
+  [1, "CreationUserName", "raw"],
+  [2, "CreationDate", "raw"],
+  [3, "CreationProgram", "str"],
+  [4, "ModificationUserName", "raw"],
+  [5, "ModificationDate", "raw"],
+  [6, "ModificationProgram", "raw"],
+  [8, "Name", "str"],
+  [9, "Comment", "str"],
+  [10, "Z", "i16"],
+  [11, "RegistryNumber", "raw"],
+  [12, "RegistryAuthority", "raw"],
+  [13, "", "raw"],
+  [14, "RepresentsProperty", "represent"],
+  [15, "IgnoreWarnings", "flag"],
+  [16, "Warning", "str"],
+  [17, "Visible", "bool"],
+  [18, "Transparent", "flag"],
+  [19, "SupersededBy", "i32"],
+  [20, "ShowPerspective", "bool"],
+  [256, "FontTable", "fonttable"],
+  [512, "p", "p2"],
+  [513, "xyz", "p3"],
+  [514, "extent", "p2"],
+  [515, "extent3D", "raw"],
+  [516, "BoundingBox", "rect"],
+  [517, "RotationAngle", "i32"],
+  [518, "BoundsInParent", "rect"],
+  [519, "Head3D", "p3"],
+  [520, "Tail3D", "p3"],
+  [521, "TopLeft", "p2"],
+  [522, "TopRight", "p2"],
+  [523, "BottomRight", "p2"],
+  [524, "BottomLeft", "p2"],
+  [525, "Center3D", "p3"],
+  [526, "MajorAxisEnd3D", "p3"],
+  [527, "MinorAxisEnd3D", "p3"],
+  [768, "ColorTable", "colortable"],
+  [769, "color", "u16"],
+  [770, "bgcolor", "u16"],
+  [771, "FadePercent", "i16"],
+  [774, "alpha", "alpha"],
+  [775, "bgalpha", "alpha"],
+  [776, "highlightColor", "u16"],
+  [1024, "NodeType", "e16", "0=Unspecified,1=Element,2=ElementList,3=ElementListNickname,4=Nickname,5=Fragment,6=Formula,7=GenericNickname,8=AnonymousAlternativeGroup,9=NamedAlternativeGroup,10=MultiAttachment,11=VariableAttachment,12=ExternalConnectionPoint,13=LinkNode,14=Monomer"],
+  [1025, "LabelDisplay", "e8", "0=Auto,1=Left,2=Center,3=Right,4=Above,5=Below,6=Best"],
+  [1026, "Element", "u16"],
+  [1027, "ElementList", "elist"],
+  [1028, "NodeFormula", "raw"],
+  [1056, "Isotope", "i16"],
+  [1057, "Charge", "charge"],
+  [1058, "Radical", "e8", "0=None,1=Singlet,2=Doublet,3=Triplet"],
+  [1059, "FreeSites", "i16"],
+  [1060, "ImplicitHydrogens", "flag"],
+  [1061, "RingBondCount", "e8", "-1=Unspecified,0=NoRingBonds,1=AsDrawn,2=SimpleRing,3=Fusion,4=SpiroOrHigher"],
+  [1062, "UnsaturatedBonds", "e8", "0=Unspecified,1=MustBeAbsent,2=MustBePresent"],
+  [1063, "RxnChange", "flag"],
+  [1064, "RxnStereo", "e8", "0=Unspecified,1=Inversion,2=Retention"],
+  [1065, "AbnormalValence", "flag"],
+  [1067, "NumHydrogens", "u16"],
+  [1070, "HDot", "i16"],
+  [1071, "HDash", "i16"],
+  [1072, "Geometry", "e8", "0=Unknown,1=1,2=Linear,3=Bent,4=TrigonalPlanar,5=TrigonalPyramidal,6=SquarePlanar,7=Tetrahedral,8=TrigonalBipyramidal,9=SquarePyramidal,10=5,11=Octahedral,12=6,13=7,14=8,15=9,16=10"],
+  [1073, "BondOrdering", "ids"],
+  [1074, "Attachments", "attachments"],
+  [1075, "GenericNickname", "plain"],
+  [1076, "AltGroupID", "i32"],
+  [1077, "SubstituentsUpTo", "i8"],
+  [1078, "SubstituentsExactly", "i8"],
+  [1079, "AS", "e8", "0=U,1=N,2=R,3=S,4=r,5=s,6=u"],
+  [1080, "Translation", "e8", "0=Equal,1=Broad,2=Narrow,3=Any"],
+  [1081, "AtomNumber", "plain"],
+  [1082, "ShowAtomQuery", "bool"],
+  [1083, "ShowAtomStereo", "bool"],
+  [1084, "ShowAtomNumber", "bool"],
+  [1085, "LinkCountLow", "u16"],
+  [1086, "LinkCountHigh", "u16"],
+  [1087, "IsotopicAbundance", "e8", "0=Unspecified,1=Any,2=Natural,3=Enriched,4=Deficient,5=Nonnatural"],
+  [1088, "ExternalConnectionType", "e8", "0=Unspecified,1=Diamond,2=Star,3=PolymerBead,4=Wavy,5=Residue,6=Peptide,7=DNA,8=RNA,9=Terminus,10=Sulfide,11=Nucleotide,12=UnlinkedBranch"],
+  [1089, "GenericList", "glist"],
+  [1090, "ShowTerminalCarbonLabels", "bool"],
+  [1091, "ShowNonTerminalCarbonLabels", "bool"],
+  [1092, "HideImplicitHydrogens", "bool"],
+  [1093, "ShowAtomEnhancedStereo", "bool"],
+  [1094, "EnhancedStereoType", "e8", "0=Unspecified,1=None,2=Absolute,3=Or,4=And"],
+  [1095, "EnhancedStereoGroupNum", "i16"],
+  [1096, "NeedsClean", "flag"],
+  [1097, "ResidueID", "plain"],
+  [1098, "ShowResidueID", "bool"],
+  [1099, "ExternalConnectionNum", "i8"],
+  [1280, "Racemic", "raw"],
+  [1281, "Absolute", "raw"],
+  [1282, "Relative", "raw"],
+  [1283, "Formula", "raw"],
+  [1284, "Weight", "raw"],
+  [1285, "ConnectionOrder", "ids"],
+  [1286, "SequenceType", "e8", "0=Unknown,1=Peptide,2=Peptide1,3=Peptide3,4=DNA,5=RNA,6=Biopolymer"],
+  [1536, "Order", "order", "1=1,2=2,4=3,8=4,16=5,32=6,64=0.5,128=1.5,256=2.5,512=3.5,1024=4.5,2048=5.5,4096=dative,8192=ionic,16384=hydrogen,32768=threecenter"],
+  [1537, "Display", "e16", "0=Solid,1=Dash,2=Hash,3=WedgedHashBegin,4=WedgedHashEnd,5=Bold,6=WedgeBegin,7=WedgeEnd,8=Wavy,9=HollowWedgeBegin,10=HollowWedgeEnd,11=WavyWedgeBegin,12=WavyWedgeEnd,13=Dot,14=DashDot,19=DottedHydrogen"],
+  [1538, "Display2", "e16", "0=Solid,1=Dash,2=Hash,3=WedgedHashBegin,4=WedgedHashEnd,5=Bold,6=WedgeBegin,7=WedgeEnd,8=Wavy,9=HollowWedgeBegin,10=HollowWedgeEnd,11=WavyWedgeBegin,12=WavyWedgeEnd,13=Dot,14=DashDot,19=DottedHydrogen"],
+  [1539, "DoublePosition", "e16", "256=Center,257=Right,258=Left,0=Center,1=Right,2=Left"],
+  [1540, "B", "i32"],
+  [1541, "E", "i32"],
+  [1542, "Topology", "e8", "0=Unspecified,1=Ring,2=Chain,3=RingOrChain"],
+  [1543, "RxnParticipation", "e8", "0=Unspecified,1=ReactionCenter,2=MakeOrBreak,3=ChangeType,4=MakeAndChange,5=NotReactionCenter,6=NoChange,7=Unmapped"],
+  [1544, "BeginAttach", "i8"],
+  [1545, "EndAttach", "i8"],
+  [1546, "BS", "e8", "0=U,1=N,2=E,3=Z"],
+  [1547, "BondCircularOrdering", "ids"],
+  [1548, "ShowBondQuery", "bool"],
+  [1549, "ShowBondStereo", "bool"],
+  [1550, "CrossingBonds", "ids"],
+  [1551, "ShowBondRxn", "bool"],
+  [1552, "Connectivity", "e16", "0=Unspecified,1=Linear,2=Bridged,3=Staggered,4=Cyclic"],
+  [1553, "BeginExternalNum", "i8"],
+  [1554, "EndExternalNum", "i8"],
+  [1792, "Text", "text"],
+  [1793, "Justification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
+  [1794, "LineHeight", "lh"],
+  [1795, "WordWrapWidth", "wrap"],
+  [1796, "LineStarts", "linestarts"],
+  [1797, "LabelAlignment", "e8", "0=Auto,1=Left,2=Center,3=Right,4=Above,5=Below,6=Best"],
+  [1798, "LabelLineHeight", "lh"],
+  [1799, "CaptionLineHeight", "lh"],
+  [1800, "InterpretChemically", "bool"],
+  [1801, "", "utf8"],
+  [2048, "MacPrintInfo", "hex"],
+  [2049, "WinPrintInfo", "raw"],
+  [2050, "PrintMargins", "rect"],
+  [2051, "ChainAngle", "angle"],
+  [2052, "BondSpacing", "spacing"],
+  [2053, "BondLength", "coord"],
+  [2054, "BoldWidth", "coord"],
+  [2055, "LineWidth", "coord"],
+  [2056, "MarginWidth", "coord"],
+  [2057, "HashSpacing", "coord"],
+  [2058, "", "labelstyle"],
+  [2059, "", "captionstyle"],
+  [2060, "CaptionJustification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
+  [2061, "FractionalWidths", "bool"],
+  [2062, "Magnification", "u16"],
+  [2063, "WidthPages", "u16"],
+  [2064, "HeightPages", "u16"],
+  [2065, "DrawingSpace", "e8", "1=poster"],
+  [2066, "Width", "coord"],
+  [2067, "Height", "coord"],
+  [2068, "PageOverlap", "coord"],
+  [2069, "Header", "str"],
+  [2070, "HeaderPosition", "coord"],
+  [2071, "Footer", "str"],
+  [2072, "FooterPosition", "coord"],
+  [2073, "PrintTrimMarks", "flag"],
+  [2074, "LabelFont", "style"],
+  [2075, "CaptionFont", "style"],
+  [2076, "LabelSize", "style"],
+  [2077, "CaptionSize", "style"],
+  [2078, "LabelFace", "style"],
+  [2079, "CaptionFace", "style"],
+  [2080, "LabelColor", "style"],
+  [2081, "CaptionColor", "style"],
+  [2082, "BondSpacingAbs", "coord"],
+  [2083, "LabelJustification", "e8", "0=Left,1=Center,-1=Right,2=Full,3=Above,4=Below,5=Auto,6=Best"],
+  [2084, "FixInPlaceExtent", "p2"],
+  [2085, "Side", "e16", "0=undefined,1=top,2=left,3=bottom,4=right"],
+  [2086, "FixInPlaceGap", "p2"],
+  [2087, "CartridgeData", "plain"],
+  [2088, "AminoAcidTermini", "b8", "1=HOH,2=NH2COOH"],
+  [2089, "ShowSequenceTermini", "bool"],
+  [2090, "ShowSequenceBonds", "bool"],
+  [2091, "ResidueWrapCount", "i8"],
+  [2092, "ResidueBlockCount", "i8"],
+  [2093, "", "raw"],
+  [2094, "", "raw"],
+  [2095, "BondSpacingType", "raw"],
+  [2096, "", "raw"],
+  [2097, "", "raw"],
+  [2098, "ShowSequenceUnlinkedBranches", "bool"],
+  [2099, "MonomerRenderingStyle", "str"],
+  [2304, "WindowIsZoomed", "flag"],
+  [2305, "WindowPosition", "p2"],
+  [2306, "WindowSize", "p2"],
+  [2560, "GraphicType", "e16", "0=Undefined,1=Line,2=Arc,3=Rectangle,4=Oval,5=Orbital,6=Bracket,7=Symbol"],
+  [2561, "LineType", "b16", "0=Solid,1=Dashed,2=Bold,4=Wavy"],
+  [2562, "ArrowType", "e16", "0=NoHead,1=HalfHead,2=FullHead,4=Resonance,8=Equilibrium,16=Hollow,32=RetroSynthetic"],
+  [2563, "RectangleType", "b16", "0=Plain,1=RoundEdge,2=Shadow,4=Shaded,8=Filled,16=Dashed,32=Bold"],
+  [2564, "OvalType", "b16", "1=Circle,2=Shaded,4=Filled,8=Dashed,16=Bold,32=Shadowed"],
+  [2565, "OrbitalType", "e16", "0=s,1=oval,2=lobe,3=p,4=hybridPlus,5=hybridMinus,6=dz2Plus,7=dz2Minus,8=dxy,256=sShaded,257=ovalShaded,258=lobeShaded,259=pShaded,512=sFilled,513=ovalFilled,514=lobeFilled,515=pFilled,516=hybridPlusFilled,517=hybridMinusFilled,518=dz2PlusFilled,519=dz2MinusFilled,520=dxyFilled"],
+  [2566, "BracketType", "e16", "0=RoundPair,1=SquarePair,2=CurlyPair,3=Square,4=Curly,5=Round"],
+  [2567, "SymbolType", "e16", "0=LonePair,1=Electron,2=RadicalCation,3=RadicalAnion,4=CirclePlus,5=CircleMinus,6=Dagger,7=DoubleDagger,8=Plus,9=Minus,10=Racemic,11=Absolute,12=Relative,13=LonePairBar"],
+  [2568, "CurveType", "i16"],
+  [2592, "HeadSize", "i16"],
+  [2593, "AngularSize", "deg10"],
+  [2594, "LipSize", "i16"],
+  [2595, "CurvePoints", "curve"],
+  [2596, "BracketUsage", "e16", "0=Unspecified,18=Anypolymer,13=Component,6=Copolymer,7=CopolymerAlternating,9=CopolymerBlock,8=CopolymerRandom,10=Crosslink,17=Generic,11=Graft,5=Mer,15=MixtureOrdered,14=MixtureUnordered,12=Modification,4=Monomer,16=MultipleGroup,3=SRU"],
+  [2597, "PolymerRepeatPattern", "e16", "0=HeadToTail,1=HeadToHead,2=EitherUnknown"],
+  [2598, "PolymerFlipType", "e16", "0=Unspecified,1=NoFlip,2=Flip"],
+  [2599, "BracketedObjectIDs", "ids"],
+  [2600, "RepeatCount", "f64"],
+  [2601, "ComponentOrder", "i16"],
+  [2602, "SRULabel", "str"],
+  [2603, "GraphicID", "i32"],
+  [2604, "BondID", "i32"],
+  [2605, "InnerAtomID", "i32"],
+  [2606, "CurvePoints3D", "raw"],
+  [2607, "ArrowheadType", "e16", "0=Unspecified,1=Solid,2=Hollow,3=Angle"],
+  [2608, "ArrowheadCenterSize", "i16"],
+  [2609, "ArrowheadWidth", "i16"],
+  [2610, "ShadowSize", "i16"],
+  [2611, "ArrowShaftSpacing", "i16"],
+  [2612, "ArrowEquilibriumRatio", "i16"],
+  [2613, "ArrowheadHead", "e16", "0=Unspecified,1=None,2=Full,3=HalfLeft,4=HalfRight"],
+  [2614, "ArrowheadTail", "e16", "0=Unspecified,1=None,2=Full,3=HalfLeft,4=HalfRight"],
+  [2615, "FillType", "e16", "0=Unspecified,1=None,2=Solid,4=Shaded"],
+  [2616, "CurveSpacing", "i16"],
+  [2617, "Closed", "flag"],
+  [2618, "Dipole", "flag"],
+  [2619, "NoGo", "e8", "0=Unspecified,1=None,2=Cross,3=Hash"],
+  [2620, "CornerRadius", "i16"],
+  [2621, "FrameType", "b16", "0=Unspecified,1=None,2=Plain,4=RoundEdge,8=Shadow,16=Shaded,32=Filled,64=Dashed,128=Bold"],
+  [2622, "ArrowSource", "i16"],
+  [2623, "ArrowTarget", "i16"],
+  [2624, "IsSmartReactionArrow", "flag"],
+  [2656, "Edition", "raw"],
+  [2657, "EditionAlias", "raw"],
+  [2658, "MacPICT", "hex"],
+  [2659, "WindowsMetafile", "hex"],
+  [2660, "OLEObject", "hex"],
+  [2661, "EnhancedMetafile", "hex"],
+  [2662, "CompressedMacPICT", "hex"],
+  [2663, "CompressedWindowsMetafile", "hex"],
+  [2664, "CompressedOLEObject", "hex"],
+  [2665, "CompressedEnhancedMetafile", "hex"],
+  [2666, "UncompressedMacPICTSize", "i32"],
+  [2667, "UncompressedWindowsMetafileSize", "i32"],
+  [2668, "UncompressedOLEObjectSize", "i32"],
+  [2669, "UncompressedEnhancedMetafileSize", "i32"],
+  [2670, "GIF", "hex"],
+  [2671, "TIFF", "hex"],
+  [2672, "PNG", "hex"],
+  [2673, "JPEG", "hex"],
+  [2674, "BMP", "hex"],
+  [2675, "PDF", "hex"],
+  [2688, "XSpacing", "f64"],
+  [2689, "XLow", "f64"],
+  [2690, "XType", "e16", "0=Unknown,1=Wavenumbers,2=Microns,3=Hertz,4=MassUnits,5=PartsPerMillion,6=Other"],
+  [2691, "YType", "e16", "0=Unknown,1=Absorbance,2=Transmittance,3=PercentTransmittance,4=Other,5=ArbitraryUnits"],
+  [2692, "XAxisLabel", "str"],
+  [2693, "YAxisLabel", "str"],
+  [2694, "", "spectrum"],
+  [2695, "Class", "e16", "0=Unknown,1=Chromatogram,2=Infrared,3=UVVis,4=XRayDiffraction,5=MassSpectrum,6=NMR,7=Raman,8=Fluorescence,9=Atomic"],
+  [2696, "YLow", "f64"],
+  [2697, "YScale", "f64"],
+  [2720, "OriginFraction", "f64"],
+  [2721, "SolventFrontFraction", "f64"],
+  [2722, "ShowOrigin", "flag"],
+  [2723, "ShowSolventFront", "flag"],
+  [2724, "ShowBorders", "flag"],
+  [2725, "ShowSideTicks", "flag"],
+  [2736, "Rf", "f64"],
+  [2737, "Tail", "i32"],
+  [2738, "ShowRf", "flag"],
+  [2739, "ShowScale", "flag"],
+  [2740, "UnitID", "i32"],
+  [2741, "StartRange", "i32"],
+  [2742, "EndRange", "i32"],
+  [2743, "ShowValue", "flag"],
+  [2744, "BandValue", "i32"],
+  [2745, "LabelsAngle", "i32"],
+  [2746, "AxisWidth", "f64"],
+  [2752, "BioShapeType", "e16", "0=Undefined,1=1SubstrateEnzyme,2=2SubstrateEnzyme,3=Receptor,4=GProteinAlpha,5=GProteinBeta,6=GProteinGamma,7=Immunoglobin,8=IonChannel,9=EndoplasmicReticulum,10=Golgi,11=MembraneLine,12=MembraneArc,13=MembraneEllipse,14=MembraneMicelle,15=DNA,16=HelixProtein,17=Mitochondrion,18=Cloud,19=tRNA,20=RibosomeA,21=RibosomeB"],
+  [2753, "EnzymeReceptorSize", "coord"],
+  [2754, "NeckWidth", "coord"],
+  [2755, "CylinderWidth", "coord"],
+  [2756, "CylinderHeight", "coord"],
+  [2757, "CylinderDistance", "coord"],
+  [2758, "PipeWidth", "coord"],
+  [2759, "HelixProteinExtra", "coord"],
+  [2760, "MembraneElementSize", "coord"],
+  [2761, "MembraneStartAngle", "angle"],
+  [2762, "MembraneEndAngle", "angle"],
+  [2763, "DNAWaveLength", "coord"],
+  [2764, "DNAWaveWidth", "coord"],
+  [2765, "DNAWaveOffset", "coord"],
+  [2766, "DNAWaveHeight", "coord"],
+  [2767, "GproteinUpperHeight", "coord"],
+  [2816, "TextFrame", "rect"],
+  [2817, "GroupFrame", "rect"],
+  [2818, "Valence", "i16"],
+  [2944, "GeometricFeature", "e8", "0=Undefined,1=PointFromPointPointDistance,2=PointFromPointPointPercentage,3=PointFromPointNormalDistance,4=LineFromPoints,5=PlaneFromPoints,6=PlaneFromPointLine,7=CentroidFromPoints,8=NormalFromPointPlane"],
+  [2945, "RelationValue", "f64"],
+  [2946, "BasisObjects", "ids"],
+  [2947, "ConstraintType", "e8", "0=Undefined,1=Distance,2=Angle,3=ExclusionSphere"],
+  [2948, "ConstraintMin", "f64"],
+  [2949, "ConstraintMax", "f64"],
+  [2950, "IgnoreUnconnectedAtoms", "flag"],
+  [2951, "DihedralIsChiral", "flag"],
+  [2952, "PointIsDirected", "flag"],
+  [2992, "ChemicalPropertyType", "ids"],
+  [2993, "ChemicalPropertyDisplayID", "i32"],
+  [2994, "ChemicalPropertyIsActive", "flag"],
+  [2996, "ChemPropName", "str"],
+  [2997, "ChemPropFormula", "str"],
+  [2998, "ChemPropExactMass", "str"],
+  [2999, "ChemPropMolWt", "str"],
+  [3e3, "ChemPropMOverZ", "str"],
+  [3001, "ChemPropAnalysis", "str"],
+  [3002, "ChemPropBoilingPt", "str"],
+  [3003, "ChemPropMeltingPt", "str"],
+  [3004, "ChemPropCritTemp", "str"],
+  [3005, "ChemPropCritPres", "str"],
+  [3006, "ChemPropCritVol", "str"],
+  [3007, "ChemPropGibbs", "str"],
+  [3008, "ChemPropLogP", "str"],
+  [3009, "ChemPropMR", "str"],
+  [3010, "ChemPropHenry", "str"],
+  [3011, "ChemPropEForm", "str"],
+  [3012, "ChemProptPSA", "str"],
+  [3013, "ChemPropCLogP", "str"],
+  [3014, "ChemPropCMR", "str"],
+  [3015, "ChemPropLogS", "str"],
+  [3016, "ChemPropPKa", "str"],
+  [3017, "ChemPropID", "str"],
+  [3018, "ChemPropFragmentLabel", "str"],
+  [3072, "ReactionStepAtomMap", "ids"],
+  [3073, "ReactionStepReactants", "ids"],
+  [3074, "ReactionStepProducts", "ids"],
+  [3075, "ReactionStepPlusses", "ids"],
+  [3076, "ReactionStepArrows", "ids"],
+  [3077, "ReactionStepObjectsAboveArrow", "ids"],
+  [3078, "ReactionStepObjectsBelowArrow", "ids"],
+  [3079, "ReactionStepAtomMapManual", "ids"],
+  [3080, "ReactionStepAtomMapAuto", "ids"],
+  [3081, "RxnAutonumberStyle", "e8", "2=Alpha,1=Arabic,0=Roman"],
+  [3082, "RxnAutonumberConditions", "bool"],
+  [3083, "RxnAutonumberStart", "u16"],
+  [3084, "RxnAutonumberFormat", "str"],
+  [3328, "TagType", "e16", "0=Unknown,1=Double,2=Long,3=String"],
+  [3331, "Tracking", "bool"],
+  [3332, "Persistent", "bool"],
+  [3333, "Value", "tagvalue"],
+  [3334, "PositioningType", "e8", "0=auto,1=angle,2=offset,3=absolute"],
+  [3335, "PositioningAngle", "angle"],
+  [3336, "PositioningOffset", "p2"],
+  [3584, "SequenceIdentifier", "plain"],
+  [3840, "CrossReferenceContainer", "plain"],
+  [3841, "CrossReferenceDocument", "plain"],
+  [3842, "CrossReferenceIdentifier", "plain"],
+  [3843, "CrossReferenceSequence", "plain"],
+  [4096, "PaneHeight", "i32"],
+  [4097, "NumRows", "i16"],
+  [4098, "NumColumns", "i16"],
+  [4352, "Integral", "bool"],
+  [4608, "SGDataType", "u16"],
+  [4609, "SGPropertyType", "u16"],
+  [4610, "SGDataValue", "sgvalue"],
+  [4611, "ComponentIsReactant", "flag"],
+  [4612, "ComponentIsHeader", "flag"],
+  [4613, "IsHidden", "flag"],
+  [4614, "IsReadOnly", "flag"],
+  [4615, "IsEdited", "flag"],
+  [4616, "ComponentReferenceID", "i16"],
+  [4864, "NumberBasePairs", "i32"],
+  [4865, "MarkerStart", "raw"],
+  [4866, "MarkerOffset", "i32"],
+  [4867, "MarkerAngle", "i32"],
+  [4868, "RegionStart", "i32"],
+  [4869, "RegionEnd", "i32"],
+  [4870, "RegionOffset", "i32"],
+  [4871, "RingRadius", "i32"],
+  [5120, "RLogicGroup", "plain"],
+  [5121, "RLogicOccurrence", "plain"],
+  [5122, "RLogicRestH", "flag"],
+  [5123, "RLogicIfThenGroup", "plain"],
+  [5376, "Keyword", "str"],
+  [5377, "Content", "str"],
+  [5632, "Rule", "e8", "0=Optional,1=Recommended,2=Required"],
+  [5633, "Type", "e8", "0=String,1=Integer,2=Float"],
+  [8176, "SplitterPositions", "ids"],
+  [8177, "PageDefinition", "e8", "0=Undefined,1=Center,2=TL4,3=IDTerm,4=FlushLeft,5=FlushRight,6=Reaction1,7=Reaction2,8=MulticolumnTL4,9=MulticolumnNonTL4,10=UserDefined"]
+];
+var CHARSETS = "0=Unknown,37=EBCDICOEM,437=MSDOSUS,500=EBCDIC500V1,708=ASMO-708,709=ArabicASMO449P,710=ArabicTransparent,720=DOS-720,737=Greek437G,775=cp775,850=windows-850,852=ibm852,855=cp855,857=cp857,860=cp860,861=cp861,862=DOS-862,863=cp863,864=cp864,865=cp865,866=cp866,869=cp869,874=windows-874,875=EBCDIC,932=shift_jis,936=gb2312,949=ks_c_5601-1987,950=big5,1200=iso-10646,1250=windows-1250,1251=windows-1251,1252=iso-8859-1,1253=iso-8859-7,1254=iso-8859-9,1255=windows-1255,1256=windows-1256,1257=windows-1257,1258=windows-1258,1361=windows-1361,10000=x-mac-roman,10001=x-mac-japanese,10002=x-mac-tradchinese,10003=x-mac-korean,10004=x-mac-arabic,10005=x-mac-hebrew,10006=x-mac-greek,10007=x-mac-cyrillic,10008=x-mac-reserved,10009=x-mac-devanagari,10010=x-mac-gurmukhi,10011=x-mac-gujarati,10012=x-mac-oriya,10013=x-mac-nengali,10014=x-mac-tamil,10015=x-mac-telugu,10016=x-mac-kannada,10017=x-mac-Malayalam,10018=x-mac-sinhalese,10019=x-mac-burmese,10020=x-mac-khmer,10021=x-mac-thai,10022=x-mac-lao,10023=x-mac-georgian,10024=x-mac-armenian,10025=x-mac-simpChinese,10026=x-mac-tibetan,10027=x-mac-mongolian,10028=x-mac-ethiopic,10029=x-mac-ce,10030=x-mac-vietnamese,10031=x-mac-extArabic,10032=x-mac-uninterpreted,10033=x-mac-symbol,10034=x-mac-dingbats,10035=x-mac-croatian,10036=x-mac-romanian,10037=x-mac-celtic,10038=x-mac-gaelic,10039=x-mac-keyboard-glyphs,10079=x-mac-icelandic,10081=x-mac-turkish,65001=utf-8";
+
+var charsets = new Map(CHARSETS.split(",").map((pair2) => {
+  const k = pair2.indexOf("=");
+  return [Number(pair2.slice(0, k)), pair2.slice(k + 1)];
+}));
+var charsetCode = new Map([...charsets].map(([code, name]) => [name, code]));
+var LABELS = {
+  1e4: "macintosh",
+  1252: "windows-1252",
+  1250: "windows-1250",
+  1251: "windows-1251",
+  1253: "windows-1253",
+  1254: "windows-1254",
+  1255: "windows-1255",
+  1256: "windows-1256",
+  1257: "windows-1257",
+  1258: "windows-1258",
+  874: "windows-874",
+  932: "shift_jis",
+  936: "gbk",
+  949: "euc-kr",
+  950: "big5",
+  866: "ibm866",
+  10007: "x-mac-cyrillic",
+  65001: "utf-8",
+  1200: "utf-8"
+};
+var decoders = /* @__PURE__ */ new Map();
+function decoder(label) {
+  let d = decoders.get(label);
+  if (!d) {
+    try {
+      d = new TextDecoder(label);
+    } catch {
+      d = new TextDecoder("macintosh");
+    }
+    decoders.set(label, d);
+  }
+  return d;
+}
+var byteTables = /* @__PURE__ */ new Map();
+function legacyByte(ch, charset) {
+  const c = ch.codePointAt(0);
+  if (c < 128) return c;
+  let t = byteTables.get(charset);
+  if (!t) {
+    t = /* @__PURE__ */ new Map();
+    const d = decoder(LABELS[charset] ?? "macintosh");
+    for (let b = 128; b < 256; b++) {
+      const x = d.decode(new Uint8Array([b]));
+      if (x.length === 1 && x !== "\uFFFD") t.set(x, b);
+    }
+    byteTables.set(charset, t);
+  }
+  return t.get(ch);
+}
+var SYMBOL = " !\u2200#\u2203%&\u220B()\u2217+,\u2212./0123456789:;<=>?\u2245\u0391\u0392\u03A7\u0394\u0395\u03A6\u0393\u0397\u0399\u03D1\u039A\u039B\u039C\u039D\u039F\u03A0\u0398\u03A1\u03A3\u03A4\u03A5\u03C2\u03A9\u039E\u03A8\u0396[\u2234]\u22A5_\u203E\u03B1\u03B2\u03C7\u03B4\u03B5\u03C6\u03B3\u03B7\u03B9\u03D5\u03BA\u03BB\u03BC\u03BD\u03BF\u03C0\u03B8\u03C1\u03C3\u03C4\u03C5\u03D6\u03C9\u03BE\u03C8\u03B6{|}\u223C" + " ".repeat(33) + "\u20AC\u03D2\u2032\u2264\u2044\u221E\u0192\u2663\u2666\u2665\u2660\u2194\u2190\u2191\u2192\u2193\xB0\xB1\u2033\u2265\xD7\u221D\u2202\u2022\xF7\u2260\u2261\u2248\u2026\u23D0\u23AF\u21B5\u2135\u2111\u211C\u2118\u2297\u2295\u2205\u2229\u222A\u2283\u2287\u2284\u2282\u2286\u2208\u2209\u2220\u2207\xAE\xA9\u2122\u220F\u221A\u22C5\xAC\u2227\u2228\u21D4\u21D0\u21D1\u21D2\u21D3\u25CA\u3008\xAE\xA9\u2122\u2211\u239B\u239C\u239D\u23A1\u23A2\u23A3\u23A7\u23A8\u23A9\u23AA \u3009\u222B\u2320\u23AE\u2321\u239E\u239F\u23A0\u23A4\u23A5\u23A6\u23AB\u23AC\u23AD";
+var glyph = (b) => b >= 32 && b <= 254 && (b === 32 || SYMBOL[b - 32] !== " ") ? SYMBOL[b - 32] : void 0;
+var SYMBOL_FONTS = ["symbol", "symbolmt", "standardsymbolsps", "standardsyml"];
+var isSymbolFont = (name) => !!name && SYMBOL_FONTS.includes(name.toLowerCase().replace(/[\s-]/g, ""));
+function symbolText(text, charset) {
+  let out = "", missing = 0;
+  const windows = LABELS[charset]?.startsWith("windows-");
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    if (c < 32 || c === 127) {
+      out += ch;
+      continue;
+    }
+    const b = c < 128 ? c : c >= 61472 && c <= 61695 ? c - 61440 : windows ? legacyByte(ch, charset) : void 0;
+    if (b === void 0) {
+      out += ch;
+      continue;
+    }
+    const g = glyph(b);
+    if (g === void 0) missing++;
+    out += g ?? ch;
+  }
+  return { text: out, missing };
 }
 
 function mapBranches(c, to) {
@@ -9144,6 +9154,7 @@ var FieldSet = class {
 };
 function makeCtx(mol) {
   const style = mol.style, f = frameStyle(style, L), family = fontStack(style.labelFont), pt2 = 4 / 3 * f.k;
+  f.electronArrowStyle = JSON.parse((mol.annotations ?? []).find((a) => a.keyword === "figure-arrow-style")?.content ?? "{}");
   const measure = (t, face) => measurer2(face?.font ? fontStack(face.font) : family, f.size, !!face?.bold, !!face?.italic)(t);
   const cctx = document.createElement("canvas").getContext("2d");
   const runWidth = (t, size, bold, italic, fam) => {
@@ -9225,7 +9236,7 @@ function inkOf2(mol, ctx, job, d, more = {}) {
   else {
     const straight = fittedArrows(mol, ctx);
     for (const c of obstacleCaps(mol, placed(mol, d, ctx, straight), job)) out.push({ kind: "caption", atoms: [], box: c.box });
-    for (const a of straight) for (const poly of arrowShapes(a, f, L)) out.push({ kind: "arrow", atoms: [], poly });
+    for (const a of straight) for (const poly of arrowShapes2(a, f, L)) out.push({ kind: "arrow", atoms: [], poly });
     for (const sh of mol.shapes ?? []) for (const poly of shapeInk(sh, f, L)) out.push({ kind: "shape", atoms: [], poly });
   }
   for (const poly of more.curved ?? []) out.push({ kind: "curved", atoms: [], poly });
@@ -9234,7 +9245,7 @@ function inkOf2(mol, ctx, job, d, more = {}) {
 }
 var fixedInkOf = (mol, ctx, job, caps, straight) => [
   ...obstacleCaps(mol, caps, job).map((c) => ({ kind: "caption", atoms: [], box: c.box })),
-  ...straight.flatMap((a) => arrowShapes(a, ctx.f, L)).map((poly) => ({ kind: "arrow", atoms: [], poly })),
+  ...straight.flatMap((a) => arrowShapes2(a, ctx.f, L)).map((poly) => ({ kind: "arrow", atoms: [], poly })),
   ...(mol.shapes ?? []).flatMap((sh) => shapeInk(sh, ctx.f, L)).map((poly) => ({ kind: "shape", atoms: [], poly }))
 ];
 var inkField = (ink, box, keep = () => true) => new Field(box, { polys: ink.filter((x) => x.poly && keep(x)).map((x) => x.poly), boxes: ink.filter((x) => x.box && keep(x)).map((x) => x.box) });
@@ -10237,7 +10248,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
       const tip = [k.to[0] * L, -k.to[1] * L];
-      const head = arrowShapes(arrow, f, L).find((q) => q.length >= 3 && q.some((v) => dist(v, tip) < 0.5));
+      const head = arrowShapes2(arrow, f, L).find((q) => q.length >= 3 && q.some((v) => dist(v, tip) < 0.5));
       const rest = head ? head.filter((v) => dist(v, tip) >= 0.5) : [];
       if (!rest.length) return false;
       const u = norm([tip[0] - rest.reduce((t, v) => t + v[0], 0) / rest.length, tip[1] - rest.reduce((t, v) => t + v[1], 0) / rest.length]);
@@ -10282,7 +10293,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         end: k.end ?? (req.electrons === 1 ? "left" : "full")
       };
       const tip = [k.to[0] * L, -k.to[1] * L];
-      const shapes = arrowShapes(arrow, f, L);
+      const shapes = arrowShapes2(arrow, f, L);
       const head = shapes.find((q) => q.length >= 3 && q.some((v) => dist(v, tip) < 0.5));
       const endAtoms = /* @__PURE__ */ new Set([...req.src.atoms, ...req.snk.atoms]);
       const fld = new Field(union3(shapes.flat().map((v) => [v[0], v[1], v[0], v[1]])) ?? bounds, {
@@ -10313,7 +10324,7 @@ function routeArrows(mol, ctx, job, seats = []) {
       done.push({
         req,
         arrow,
-        polys: arrowShapes(arrow, f, L),
+        polys: arrowShapes2(arrow, f, L),
         info: { start: "retained", end: "retained", bend: arrow.bend, length_bonds: length / L, chord_bonds: dist(path[0], path[path.length - 1]) / L }
       });
       continue;
@@ -10507,7 +10518,7 @@ function routeArrows(mol, ctx, job, seats = []) {
             const sideW = (q) => (e.p[0] - s.p[0]) * (q[1] - s.p[1]) - (e.p[1] - s.p[1]) * (q[0] - s.p[0]);
             const wrongW = (pivotW && (midW[0] - halfW[0]) * (pivotW[0] - halfW[0]) + (midW[1] - halfW[1]) * (pivotW[1] - halfW[1]) > 0 ? 1e6 : 0) + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0) + (len3 > 2 * chord ? 2e5 : 0);
             if (bestFree && hookPre + wrongW > bestFree.cost + (seatField ? 100 : 0)) continue;
-            const polys = arrowShapes(a, f, L);
+            const polys = arrowShapes2(a, f, L);
             const headPoly = polys.find((q) => q.length >= 3 && q.some((v) => dist(v, e.p) < 0.1));
             const headLen = headPoly ? Math.max(...headPoly.map((v) => dist(v, e.p))) : 0;
             const body = path.filter((p) => dist(p, e.p) > headLen);
@@ -11055,7 +11066,7 @@ function crossingDots(mol, d, cls, arrows, f) {
     return poly.some((v) => segDist(v, e, n) <= f.line);
   }));
   for (const a of arrows) {
-    const path = arrowPath(a, L), shapes = arrowShapes(a, f, L);
+    const path = arrowPath(a, L), shapes = arrowShapes2(a, f, L);
     for (const b of hbonds) {
       const p = px[b.atoms[0]], q = px[b.atoms[1]];
       if (!path.slice(1).some((v, k) => cross3(path[k], v, p, q))) continue;
@@ -11093,7 +11104,7 @@ function paint(mol, ctx) {
   }
   d.labels.forEach((l) => node("text", { x: l.x, y: l.y, transform: labelTurn(l), "font-family": fontStack(l.font ?? style.labelFont), "font-size": l.size, "font-weight": l.bold ? "bold" : void 0, "font-style": l.italic ? "italic" : void 0, fill: l.colour ?? "#000000" }, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((a) => a.kind === "delocalization").flatMap((a) => a.indices));
-  arrows.forEach((a, i) => node("path", { d: toPath(arrowShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
+  arrows.forEach((a, i) => node("path", { d: toPath(arrowShapes2(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c) => [c.id, c]));
   for (const c of caps) {
@@ -11241,6 +11252,7 @@ window.drawFigure = async (job) => {
   const names = [...(job.straightNames ?? []).slice(0, mol.arrows.length - routed.done.length), ...routed.done.map((p) => p.req.id)];
   while (names.length < mol.arrows.length) names.push(`arrow${names.length}`);
   t = now();
+  mol.arrows = mol.arrows.map((a) => electronAppearance(a, f));
   const oct = writeOct(mol, mol.style, {}, tsCdxml(mol));
   const re = readOct(oct), M = re.mol;
   restoreTsHydrogens(M);

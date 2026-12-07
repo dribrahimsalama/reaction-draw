@@ -1,3 +1,4 @@
+// Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.
 // Browser side of the Octet backend: a resolved figure, laid out with Octet Draw's own glyph geometry.
 //
 // Everything drawn comes from an unmodified checkout of Octet Draw, imported through the build alias "octet-src"
@@ -17,10 +18,11 @@
 // Page API (results are JSON-able):
 //   window.drawFigure(job) -> result (the job is made by octet_draw.py; see build_job there)
 //   window.reexport(octText, names) -> {svg, lost, foreign}: the SVG of a saved .oct read in a fresh page
+import {arrowShapes, electronAppearance} from './arrow_style';
 import {parse} from 'octet-src/file.ts';
 import {writeOct, readOct} from 'octet-src/oct.ts';
 import {toCdxml} from 'octet-src/cdxml.ts';
-import {render as nativeRender, arrowShapes, arrowPath, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
+import {render as nativeRender, arrowPath, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
 import {lines as richLines} from 'octet-src/richtext.ts';
 import {frameStyle, DEFAULT_STYLE, fontStack} from 'octet-src/docstyle.ts';
 import {standaloneSvg, glyphInk, inkOfText, withMargin} from 'octet-src/export.ts';
@@ -194,6 +196,7 @@ class FieldSet {
 // ---------------------------------------------------------------- shared context ---------
 function makeCtx(mol: any) {
   const style = mol.style, f = frameStyle(style, L), family = fontStack(style.labelFont), pt = (4 / 3) * f.k;
+  (f as any).electronArrowStyle = JSON.parse((mol.annotations ?? []).find((a: any) => a.keyword === 'figure-arrow-style')?.content ?? '{}');
   const measure = (t: string, face?: any) => measurer(face?.font ? fontStack(face.font) : family, f.size, !!face?.bold, !!face?.italic)(t);
   const cctx = document.createElement('canvas').getContext('2d')!;
   const runWidth = (t: string, size: number, bold: boolean | undefined, italic: boolean | undefined, fam: string) => { cctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${fam}`; return cctx.measureText(t).width; };
@@ -2311,6 +2314,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
 
   // save with writeOct, read back with readOct: everything below draws, measures and exports the reloaded document
   t = now();
+  mol.arrows = mol.arrows!.map((a: any) => electronAppearance(a, f));
   const oct = writeOct(mol, mol.style, {}, tsCdxml(mol));
   const re = readOct(oct), M = re.mol;
   restoreTsHydrogens(M);

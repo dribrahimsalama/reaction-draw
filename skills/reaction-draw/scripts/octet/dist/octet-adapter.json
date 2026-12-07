@@ -1,7 +1,8 @@
 {
+ "modified_by": "Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.",
  "page": "octet-adapter.html",
- "page_bytes": 630055,
- "page_sha256": "f6563228d7984a1575ad3a4847f508707eb4c4af3418f1a7aa7848d57808b74d",
+ "page_bytes": 630710,
+ "page_sha256": "8a55fa4f15c23d4a2273c08c785d313df94d6fbb847ae1f5880d0c98211bdbd1",
  "octet_draw": {
   "repository": "https://github.com/SamChemMan/Octet-Draw",
   "commit": "934719abf213e0a8c9725256338bcbc0f305cab6",
@@ -9,7 +10,7 @@
   "pinned": "934719abf213e0a8c9725256338bcbc0f305cab6"
  },
  "esbuild": "0.28.2",
- "adapter_sha256": "1b2bacf61a6db30fedd6845977583cd1a21946656e89fbc96c925ad2e3433965",
+ "adapter_sha256": "fcbdf67c07755c4010062410240be5c7b1de729a8c679fa082b451529f494c34",
  "stand_ins": [
   "indigo-ketcher",
   "@tauri-apps/api/core"
@@ -17,7 +18,11 @@
  "inputs": [
   {
    "file": "adapter.ts",
-   "bytes_in_page": 149388
+   "bytes_in_page": 149587
+  },
+  {
+   "file": "arrow_style.ts",
+   "bytes_in_page": 367
   },
   {
    "file": "Octet-Draw/package.json",

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.
 # SPDX-License-Identifier: Apache-2.0
 """Shared helpers of the drawing scripts: spec loading, resolve(spec) -> the resolved figure, a small SMILES reader and
 colors.
@@ -23,7 +24,7 @@ RESOLVED_FORMAT = 'resolved/1'
 # ACS style (ACS Document 1996): the values every backend and check uses unless a spec's "style" block changes them.
 ACS_STYLE = {'font': 'Arial', 'font_size_pt': 10.0, 'bond_length_pt': 14.4, 'line_width_pt': 0.6, 'bold_width_pt': 2.0,
              'double_spacing': 0.18, 'label_margin_pt': 1.6, 'hash_spacing_pt': 2.5, 'number_size_pt': 8.0,
-             'number_font': 'Arial', 'title_size_pt': 10.0}
+             'number_font': 'Arial', 'electron_arrow_head_scale': 1.0, 'title_size_pt': 10.0}
 CAP_HEIGHT = 0.716          # cap height of Arial per em: a text's (x, y) is the middle of its capital letters
 
 
