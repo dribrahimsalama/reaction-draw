@@ -18,11 +18,12 @@
 // Page API (results are JSON-able):
 //   window.drawFigure(job) -> result (the job is made by octet_draw.py; see build_job there)
 //   window.reexport(octText, names) -> {svg, lost, foreign}: the SVG of a saved .oct read in a fresh page
-import {arrowShapes, electronAppearance} from './arrow_style';
+import {arrowShapes, electronAppearance, arrowPath} from './arrow_style';
+import * as Router from './arrow_router';
 import {parse} from 'octet-src/file.ts';
 import {writeOct, readOct} from 'octet-src/oct.ts';
 import {toCdxml} from 'octet-src/cdxml.ts';
-import {render as nativeRender, arrowPath, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
+import {render as nativeRender, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
 import {lines as richLines} from 'octet-src/richtext.ts';
 import {frameStyle, DEFAULT_STYLE, fontStack} from 'octet-src/docstyle.ts';
 import {standaloneSvg, glyphInk, inkOfText, withMargin} from 'octet-src/export.ts';
@@ -30,6 +31,8 @@ import {measurer} from 'octet-src/chem.ts';
 import {formulaCaption, formulaRuns, ELEMENTS} from 'octet-src/labels.ts';
 import {widthOf} from 'octet-src/arial.ts';
 
+const isElectron = (a: any) => a.kind === 'curved' || a.kind === 'fishhook' || (a.kind === 'curve' && a.curve && ['left','right','full'].includes(a.end));
+const isFishhook = (a: any) => a.kind === 'fishhook' || (a.kind === 'curve' && ['left','right'].includes(a.end));
 type Pt = [number, number];
 type Box = [number, number, number, number];
 type End = {kind: 'atom' | 'bond' | 'gap'; atoms: number[]};
@@ -81,7 +84,7 @@ const raySeg = (p: Pt, u: Pt, a: Pt, b: Pt): number | null => {
 const pageDeg = (from: Pt, to: Pt) => (((Math.atan2(-(to[1] - from[1]), to[0] - from[0]) * 180) / Math.PI) + 360) % 360;   // counterclockwise on the page
 const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 const r2 = (v: number, k = 100) => Math.round(v * k) / k;
-const isChargeText = (t: string) => /^\d*[+–−-]$/.test(t);
+const isChargeText = (t: string) => /^\d*[+â€“âˆ’-]$/.test(t);
 
 // Octet has dotted hydrogen bonds but no dotted covalent display. Preserve its bond graph,
 // clipping, line spacing and colors, replacing only partial-line dash ink by round dots.
@@ -615,7 +618,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
       if (pcs[i].some((p) => !p.sign && pg(p.box) - Rout < -0.45 * ctx.pt)) ownership = 1e6;
     }
     const foreign = foreignRoom(i, c, Rout), crowded = Math.max(0, 0.5 * L - foreign);
-    // another atom's ring within one ring's width: the two read as one pair of signs (the ⊕⊖ of N and C2'')
+    // another atom's ring within one ring's width: the two read as one pair of signs (the âŠ•âŠ– of N and C2'')
     let ringGap = Infinity;
     for (const e of base.electrons) if (e.key === 'charge' && e.atom !== i && !placing.has(e.atom) && mol.atoms[e.atom].circled)
       ringGap = Math.min(ringGap, dist(c, e.at) - Rout - (0.34 * f.size * ratio(mol.atoms[e.atom]) + hw));
@@ -768,7 +771,7 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         // atom and than the other pieces of the atom's own label (the H of NH below the N).
         const ownGap = Math.min(...dots.map((dot) => symbol ? boxDist(dot, symbol) : dist(dot, px[i])));
         let otherGap = Infinity;
-        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('•')) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
+        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('â€¢')) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
         px.forEach((q, j) => { if (j !== i && !mol.atoms[j].hidden) { const b = ownSymbol(mol, pcs, px, j); for (const dot of dots) otherGap = Math.min(otherGap, b ? boxDist(dot, b) : dist(dot, q)); } });
         if (ownGap >= otherGap) clear = Math.min(clear, 0);
         // the drawn bonds (an H folded into the label is not drawn and takes no seat)
@@ -983,7 +986,7 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
     const dotSeat = radicalSeat(mol, job, i);
     if (mol.atoms[i].hidden || (job.fixedLabelAligns ?? []).includes(i) || (!mol.bonds.some((b: any) => b.atoms.includes(i)) && dotSeat === null)) continue;
     const stacked = ['above', 'below'].includes(mol.atoms[i].align) && !stackable(mol, i);
-    if (!stacked && alignFree(mol, ctx, i)) continue;
+    if (!stacked && alignFree(mol, ctx, i) && !(ctx.f.electronArrowStyle?.electron_arrow_router && dotSeat !== null)) continue;
     // written H on the reacting pair's seat count as H on bond ink; so do H written within 45 degrees of one of the
     // atom's drawn bonds, or toward one as one_label_bonds reads it (NH-C, H2N on the right of its bond): the heavy
     // atom stands at its bonds
@@ -1053,7 +1056,7 @@ function placeRadicals(mol: any, ctx: Ctx, job: any) {
       const center = (b: Box): Pt => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
       const taken = [...mol.bonds.filter((b: any) => b.atoms.includes(i) && !b.atoms.some((j: number) => mol.atoms[j].hidden))
         .map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]])),
-        ...(own ? pcs.filter((p) => !p.sign && p !== own && !p.text.includes('•')).map((p) => pageDeg(center(own.box), center(p.box))) : [])].sort((x, y) => x - y);
+        ...(own ? pcs.filter((p) => !p.sign && p !== own && !p.text.includes('â€¢')).map((p) => pageDeg(center(own.box), center(p.box))) : [])].sort((x, y) => x - y);
       if (taken.length) {
         let open = 0, wide = -1;
         taken.forEach((t, k) => { const g = ((k + 1 < taken.length ? taken[k + 1] : taken[0] + 360) - t); if (g > wide + 1e-6) { wide = g; open = (t + g / 2) % 360; } });
@@ -1095,7 +1098,7 @@ function placeRadicals(mol: any, ctx: Ctx, job: any) {
         const pcs = piecesOf(mol, d, ctx), sym = ownSymbol(mol, pcs, px, i);
         const ownGap = sym ? boxDist(e.at, sym) : dist(e.at, px[i]);
         let other = Infinity;
-        for (const q of pcs[i]) if (!q.sign && q.box !== sym && !q.text.includes('•')) other = Math.min(other, boxDist(e.at, q.box));
+        for (const q of pcs[i]) if (!q.sign && q.box !== sym && !q.text.includes('â€¢')) other = Math.min(other, boxDist(e.at, q.box));
         px.forEach((q, j) => { if (j !== i && !mol.atoms[j].hidden) { const b = ownSymbol(mol, pcs, px, j); other = Math.min(other, b ? boxDist(e.at, b) : dist(e.at, q)); } });
         const sep = Math.min(180, ...bonds.map((bd: number) => angDiff(bd, deg)));
         const ok = clear >= 1 && ownGap < other && sep >= 25;
@@ -2223,8 +2226,8 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
       charge_angle: a.angles?.charge ?? null, x: r2(a.location[0], 1e4), y: r2(-a.location[1], 1e4)})),
     bonds: m.bonds.filter((b: any) => b.type !== HBOND).map((b: any) => ({a: ref(b.atoms[0]), b: ref(b.atoms[1]), order: b.type === 4 ? 1.5 : b.type, style: b.stereo === 1 ? 'wedge' : b.stereo === 6 ? 'hash' : b.display === 'bold' ? 'bold' : b.display ?? 'plain', color: b.colour ? b.colour.toLowerCase() : null})),
     hbonds: m.bonds.filter((b: any) => b.type === HBOND).map((b: any) => [ref(b.atoms[0]), ref(b.atoms[1])]),
-    curved: (m.arrows ?? []).filter((a: any) => a.kind === 'curved' || a.kind === 'fishhook').map((a: any, k: number) => ({id: placedIds[k] ?? null, kind: a.kind, from: [r2(a.from[0], 1e4), r2(-a.from[1], 1e4)], to: [r2(a.to[0], 1e4), r2(-a.to[1], 1e4)], bend: a.bend ?? 0, color: (a.colour ?? '#000000').toLowerCase(), start: a.start ?? null, end: a.end ?? null})),
-    straight: logicalStraight(m, (m.arrows ?? []).filter((a: any) => !(a.kind === 'curved' || a.kind === 'fishhook')).map((a: any) => ({kind: a.kind, x1: r2(a.from[0], 1e4), y1: r2(-a.from[1], 1e4), x2: r2(a.to[0], 1e4), y2: r2(-a.to[1], 1e4), color: (a.colour ?? '#000000').toLowerCase(), head: a.end ?? (['cut', 'line', 'curve'].includes(a.kind) ? 'none' : 'full'), tail: a.start ?? (a.kind === 'resonance' ? 'full' : 'none')}))),      captions: (m.captions ?? []).map((c: any, k: number) => ({text: c.text, role: numberCaps.has(k) ? 'number' : roleOf(k), x: r2(c.x, 1e4), y: r2(-c.y, 1e4), size: c.size ?? null, align: c.align ?? null, color: c.colour ? c.colour.toLowerCase() : null, on: c.on ? {arrow: (m.arrows ?? []).findIndex((a: any) => a.id === c.on.arrow), side: c.on.side} : null})),
+    curved: (m.arrows ?? []).filter((a: any) => isElectron(a)).map((a: any, k: number) => ({id: placedIds[k] ?? null, kind: isFishhook(a) ? 'fishhook' : 'curved', cubic: a.curve ?? null, from: [r2(a.from[0], 1e4), r2(-a.from[1], 1e4)], to: [r2(a.to[0], 1e4), r2(-a.to[1], 1e4)], bend: a.bend ?? 0, color: (a.colour ?? '#000000').toLowerCase(), start: a.start ?? null, end: isFishhook(a) && ['left','right'].includes(a.end) ? 'half' : a.end ?? null})),
+    straight: logicalStraight(m, (m.arrows ?? []).filter((a: any) => !(isElectron(a))).map((a: any) => ({kind: a.kind, x1: r2(a.from[0], 1e4), y1: r2(-a.from[1], 1e4), x2: r2(a.to[0], 1e4), y2: r2(-a.to[1], 1e4), color: (a.colour ?? '#000000').toLowerCase(), head: a.end ?? (['cut', 'line', 'curve'].includes(a.kind) ? 'none' : 'full'), tail: a.start ?? (a.kind === 'resonance' ? 'full' : 'none')}))),      captions: (m.captions ?? []).map((c: any, k: number) => ({text: c.text, role: numberCaps.has(k) ? 'number' : roleOf(k), x: r2(c.x, 1e4), y: r2(-c.y, 1e4), size: c.size ?? null, align: c.align ?? null, color: c.colour ? c.colour.toLowerCase() : null, on: c.on ? {arrow: (m.arrows ?? []).findIndex((a: any) => a.id === c.on.arrow), side: c.on.side} : null})),
     boxes: (m.shapes ?? []).map((s: any) => ({kind: s.kind, x1: r2(s.from[0], 1e4), y1: r2(-s.from[1], 1e4), x2: r2(s.to[0], 1e4), y2: r2(-s.to[1], 1e4)})),
     numbers: numberReqs.map((n: NumberReq) => { const c = m.captions?.[n.caption]; return {ref: refs[n.atom] ?? null, text: c?.text ?? null, x: c ? r2(c.x, 1e4) : null, y: c ? r2(-c.y, 1e4) : null, size: c?.size ?? null}; }),
     annotations: m.annotations ?? [],
@@ -2239,8 +2242,183 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
 (window as any).readCdxml = async (text: string, refs: string[] = [], numberReqs: NumberReq[] = [], ids: string[] = [], roles: string[] = []) => {
   const r = readOct(text);
   restoreTsHydrogens(r.mol, text);
+
   return {...viewOf(r.mol, refs, numberReqs, ids, roles), lost: r.lost, foreign: !!r.foreign};
 };
+
+// Adapter integration, inserted verbatim by build_router.py. No figure-specific branches.
+function routerLayout(mol: any, ctx: Ctx, job: any, spacing=1) {
+  const px=atomPxOf(mol), species=new Map<string,number[]>(), panels=new Map<string,string[]>();
+  for(let i=0;i<px.length;i++){
+    const ref=job.refs[i]??'',sid=ref.replace(/:[^:]*$/,''),pid=sid.split('.')[0];
+    if(!species.has(sid)){species.set(sid,[]);if(!panels.has(pid))panels.set(pid,[]);panels.get(pid)!.push(sid);}
+    species.get(sid)!.push(i);
+  }
+  const put=(i: number,p: Pt)=>{mol.atoms[i].location=[p[0]/L,-p[1]/L];};
+  const box=(ids: number[]): Box=>{const d=drawn(mol,ctx);return union(ids.flatMap(i=>[...[atomPxOf(mol)[i]].map(([x,y])=>[x,y,x,y] as Box),...d.pcs[i].filter(q=>!q.sign).map(q=>q.box)]))!;};
+  const panelIds=[...panels.keys()], oldBoxes=panelIds.map(pid=>box(panels.get(pid)!.flatMap(s=>species.get(s)!)));
+  const oldArrow=(mol.arrows??[]).map((a:any)=>({a,from:[a.from[0]*L,-a.from[1]*L] as Pt,to:[a.to[0]*L,-a.to[1]*L] as Pt}));
+  const nearest=(p:Pt)=>panelIds.map((pid,k)=>({pid,d:boxDist(p,oldBoxes[k])})).sort((a,b)=>a.d-b.d)[0].pid;
+  const links=oldArrow.map(r=>({...r,left:nearest(r.from),right:nearest(r.to)}));
+  const anchor=new Map<string,number>();
+  for(const r of (job.curved??[]) as CurvedReq[])for(const e of [r.src,r.snk]){
+    if(e.kind==='gap')for(const i of e.atoms)anchor.set(job.refs[i].replace(/:[^:]*$/,''),i);
+    else if(e.kind==='atom'&&r.src===e)anchor.set(job.refs[e.atoms[0]].replace(/:[^:]*$/,''),e.atoms[0]);
+  }
+  // Rotate only in 30-degree increments: preserve stereochemistry and ACS chain directions.
+  for(const [pid,sids] of panels)for(let k=0;k<sids.length;k++){
+    const sid=sids[k],ids=species.get(sid)!,ai=anchor.get(sid);if(ai===undefined||sids.length<2)continue;
+    const q=atomPxOf(mol),o=q[ai],center:Pt=[ids.reduce((n,i)=>n+q[i][0],0)/ids.length,ids.reduce((n,i)=>n+q[i][1],0)/ids.length];
+    const neighbors=mol.bonds.filter((b:any)=>b.atoms.includes(ai)).map((b:any)=>b.atoms.find((i:number)=>i!==ai));
+    const vectors=neighbors.map((i:number)=>Router.unit([q[i][0]-o[0],q[i][1]-o[1]]));
+    const away:Pt=[-vectors.reduce((n:number,v:Pt)=>n+v[0],0),-vectors.reduce((n:number,v:Pt)=>n+v[1],0)];
+    const direction=Math.hypot(...away)>.1?Math.atan2(away[1],away[0]):Math.atan2(o[1]-center[1],o[0]-center[0]);
+    // A terminal CH2 radical needs horizontal room for H and the reacting dot on opposite sides;
+    // keep its sole bond vertical instead of forcing bond, H and electron onto one line.
+    const terminalH=mol.atoms[ai].implicitHCount ?? chemicalAnnotations(mol)[mol.atoms[ai].hiddenNumber]?.h ?? 0;
+    const terminalDot=neighbors.length===1 && mol.atoms[ai].radical && terminalH>0;
+    const desired=terminalDot?(k===0?Math.PI/2:-Math.PI/2):(k===0?0:Math.PI),angle=Math.round((desired-direction)/(Math.PI/6))*Math.PI/6;
+    for(const i of ids){const dx=q[i][0]-o[0],dy=q[i][1]-o[1];put(i,[o[0]+dx*Math.cos(angle)-dy*Math.sin(angle),o[1]+dx*Math.sin(angle)+dy*Math.cos(angle)]);}
+  }
+  const plusCaps=(mol.captions??[]).filter((c:any)=>c.text==='+');let plusIndex=0;
+  const plusRecords:{cap:any;a:string;b:string}[]=[];
+  for(const [pid,sids] of panels){
+    const q=atomPxOf(mol),bs=sids.map(s=>box(species.get(s)!)),as=sids.map(s=>q[anchor.get(s)??species.get(s)![0]]);
+    const shifts=Router.speciesSeats(bs,as,L,2.5*L*spacing);
+    sids.forEach((s,k)=>species.get(s)!.forEach(i=>put(i,[q[i][0]+shifts[k][0],q[i][1]+shifts[k][1]])));
+    for(let k=1;k<sids.length;k++){
+      let cap=plusCaps[plusIndex++];
+      if(!cap){cap={id:10000+plusIndex,text:'+',x:0,y:0,size:ctx.style.captionSize,align:'centre'};mol.captions.push(cap);job.captionRoles.push('text');}
+      plusRecords.push({cap,a:sids[k-1],b:sids[k]});
+    }
+  }
+  const widths=new Map(panelIds.map(pid=>{const b=box(panels.get(pid)!.flatMap(s=>species.get(s)!));return [pid,b[2]-b[0]];}));
+  const component: string[][]=[];
+  for(const pid of panelIds){const last=component[component.length-1];if(last&&links.some(l=>l.left===last[last.length-1]&&l.right===pid))last.push(pid);else component.push([pid]);}
+  const arrowGap=(left:string,right:string)=>{
+    const link=links.find(l=>l.left===left&&l.right===right);if(!link)return 2*L;
+    return Math.max(3*L,...mol.captions.filter((c:any)=>c.on?.arrow===link.a.id).map((c:any)=>ctx.capWidth(c.text,c)+2*L));
+  };
+  let x=0,y=0,rowBottom=0;
+  for(const group of component){
+    const width=group.reduce((n,pid,k)=>n+widths.get(pid)!+(k?arrowGap(group[k-1],pid):0),0);
+    if(x&&x+width>504*ctx.pt){x=0;y=rowBottom+3*L;}
+    const groupTop=Math.min(...group.map(pid=>box(panels.get(pid)!.flatMap(s=>species.get(s)!))[1]));
+    for(let k=0;k<group.length;k++){
+      const pid=group[k],ids=panels.get(pid)!.flatMap(s=>species.get(s)!),b=box(ids),q=atomPxOf(mol),dx=x-b[0],dy=y-groupTop;
+      for(const i of ids)put(i,[q[i][0]+dx,q[i][1]+dy]);
+      x+=widths.get(pid)!+(k<group.length-1?arrowGap(pid,group[k+1]):2*L);rowBottom=Math.max(rowBottom,b[3]+dy);
+    }
+  }
+  for(const r of plusRecords){const a=box(species.get(r.a)!),b=box(species.get(r.b)!),p=Router.plusSeat(a,b,ctx.capWidth('+',r.cap),L);r.cap.x=p[0]/L;r.cap.y=-(Math.min(a[3],b[3])+.5*L-ctx.pt)/L;r.cap.align='centre';}
+  job.routerPlusSeats=plusRecords.map(r=>({cap:r.cap,a:box(species.get(r.a)!),b:box(species.get(r.b)!)}));
+  for(const link of links){
+    const a=box(panels.get(link.left)!.flatMap(s=>species.get(s)!)),b=box(panels.get(link.right)!.flatMap(s=>species.get(s)!));
+    const cy=(Math.max(a[1],b[1])+Math.min(a[3],b[3]))/2;
+    link.a.from=[(a[2]+.8*L)/L,-cy/L];link.a.to=[(b[0]-.8*L)/L,-cy/L];
+  }
+  // Generated titles are always seated again after the routed curves exist.
+  for(const t of job.titles??[]){t.autoX=true;t.autoY=true;}
+}
+
+function routeRuleArrows(mol:any,ctx:Ctx,job:any): ReturnType<typeof routeArrows> {
+  const t0=now(),d=drawn(mol,ctx),px=atomPxOf(mol),done:any[]=[],problems:string[]=[];
+  const ownBox=(i:number)=>ownSymbol(mol,d.pcs,px,i);
+  const model=(curve:Router.Cubic,head:number,req:CurvedReq,side=1)=>{
+    const nat=(p:Pt):Pt=>[p[0]/L,-p[1]/L],width=ctx.f.electronArrowStyle?.electron_arrow_line_width_pt??ctx.style.line;
+    const hw=head/(width*ctx.pt);
+    return {id:900+done.length,kind:'curve',from:nat(curve.from),to:nat(curve.to),bend:side*.4,
+      curve:{points:[{at:nat(curve.from),c2:nat(curve.c1)},{at:nat(curve.to),c1:nat(curve.c2)}]},width,
+      start:'none',end:req.electrons===1?(side===1?'left':'right'):'full',headSize:{length:hw,centre:hw*.875,width:hw/4},colour:ctx.f.electronArrowStyle?.electron_arrow_color??'#000000'};
+  };
+  const panelOf=(i:number)=>job.refs[i]?.split('.')[0],speciesOf=(i:number)=>job.refs[i]?.replace(/:[^:]*$/,'');
+  const capBoxes=placed(mol,render(mol,ctx.f,ctx.measure,L),ctx,fittedArrows(mol,ctx)).map((c:any)=>c.box as Box);
+  const width=Math.max(...px.map(p=>p[0]))-Math.min(...px.map(p=>p[0]))+12*ctx.pt;
+  for(const req of (job.curved??[]) as CurvedReq[]){
+    const middle=(e:End):Pt=>e.kind==='atom'?px[e.atoms[0]]:[(px[e.atoms[0]][0]+px[e.atoms[1]][0])/2,(px[e.atoms[0]][1]+px[e.atoms[1]][1])/2];
+    let source=middle(req.src);
+    if(req.src.kind==='bond') {
+      // Midpoint of the visible bond, after label clipping, in the same geometry used by native endpoint checks.
+      const a=px[req.src.atoms[0]],b=px[req.src.atoms[1]],dx=b[0]-a[0],dy=b[1]-a[1];
+      const cut=(i:number,from:Pt,to:Pt)=>{let t=0;const bs=d.pcs[i].filter(q=>!q.sign).map(q=>q.box);while(bs.length&&t<1&&Math.min(...bs.map(q=>boxDist([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],q)))<=ctx.f.margin)t+=.01;return t;};
+      const t=(cut(req.src.atoms[0],a,b)+1-cut(req.src.atoms[1],b,a))/2;source=[a[0]+dx*t,a[1]+dy*t];
+    }
+    if(req.src.kind==='atom'){
+      const mark=d.d.electrons.find((e:any)=>e.atom===req.src.atoms[0]&&e.key?.startsWith(req.electrons===1?'radical':'pair'));
+      if(mark)source=mark.at;
+    }
+    let targets:{point:Pt;arrival?:Pt}[]=[];
+    const target=middle(req.snk);
+    if(req.snk.kind==='atom'){
+      const i=req.snk.atoms[0],box=ownBox(i),gap=Math.min(4.8*ctx.pt,Math.max(ctx.f.line,(box?Math.min(box[2]-box[0],box[3]-box[1]):ctx.f.size)*.7));
+      for(let k=0;k<48;k++){
+        const p=Router.edge(target,box,k*Math.PI/24,gap);
+        if(req.src.kind==='bond'&&req.src.atoms.includes(i)){
+          const toward=Router.unit([source[0]-target[0],source[1]-target[1]]),v=Router.unit([p[0]-target[0],p[1]-target[1]]);
+          if(toward[0]*v[0]+toward[1]*v[1]<Math.cos(70*Math.PI/180))continue;
+        }
+        targets.push({point:p,arrival:[target[0]-p[0],target[1]-p[1]]});
+      }
+    }else if(req.snk.kind==='gap'){
+      const u=Router.unit([source[0]-target[0],source[1]-target[1]]);
+      targets=[{point:[target[0]+u[0]*.05*L,target[1]+u[1]*.05*L]}];
+    }else{
+      const a=px[req.snk.atoms[0]],b=px[req.snk.atoms[1]],v=Router.unit([b[0]-a[0],b[1]-a[1]]),n:Pt=[-v[1],v[0]];
+      targets=[1,-1].map(side=>({point:[target[0]+n[0]*side*.12*L,target[1]+n[1]*side*.12*L] as Pt,arrival:[-n[0]*side,-n[1]*side] as Pt}));
+    }
+    const score=(curve:Router.Cubic,head:number,side=1)=>{
+      let cost=0;const samples=Array.from({length:49},(_,k)=>Router.at(curve,k/48));
+      for(let k=1;k<samples.length;k++){
+        const p=samples[k],tail=dist(p,source)<ctx.f.line*2;
+        for(let i=0;i<px.length;i++)for(const q of d.pcs[i])if(!q.sign){const g=boxDist(p,q.box)-ctx.f.line/2;if(g<ctx.pt*.04)cost+=1e5+(ctx.pt*.04-g)*1000;}
+        for(const b of mol.bonds){
+          if(b.atoms.some((i:number)=>mol.atoms[i].hidden))continue;
+          if(req.src.kind==='bond'&&b.atoms.every((i:number)=>req.src.atoms.includes(i))&&dist(p,source)<.15*L)continue;
+          if(req.snk.kind==='bond'&&b.atoms.every((i:number)=>req.snk.atoms.includes(i))&&dist(p,curve.to)<.15*L)continue;
+          const g=segDist(p,px[b.atoms[0]],px[b.atoms[1]])-ctx.f.line;if(g<ctx.pt*.04)cost+=1e5+(ctx.pt*.04-g)*1000;
+        }
+        for(const mark of d.d.electrons){if(tail&&req.src.kind==='atom'&&mark.atom===req.src.atoms[0])continue;const g=dist(p,mark.at)-.1*ctx.f.size;if(g<ctx.f.line)cost+=1e5;}
+        for(const b of capBoxes)if(boxDist(p,b)<ctx.f.line)cost+=1e5;
+        for(const other of done){const path=arrowPath(other.arrow,L) as Pt[];for(let j=1;j<path.length;j++){
+          // Converging fishhooks have distinct tips; their shared new-bond seat is intentional.
+          if(req.snk.kind==='gap'&&other.req.snk.kind==='gap'&&dist(p,curve.to)<.16*L)continue;
+          if(segDist(p,path[j-1],path[j])<ctx.f.line)cost+=1e5;
+        }}
+      }
+      // Price the actual half-head polygon too, including its interior near label edges.
+      const arrow=model(curve,head,req,side),polys=arrowShapes(arrow,ctx.f,L),poly=polys.find(q=>q.some(v=>dist(v as Pt,curve.to)<.01))??[];
+      for(const p of poly)for(const list of d.pcs)for(const q of list)if(!q.sign&&boxDist(p as Pt,q.box)<ctx.pt*.04)cost+=2e5;
+      if(req.snk.kind==='atom' && poly.length) {
+        // A long half-head follows a finite portion of the curve, not merely its end tangent.
+        // Score the rendered head's actual direction against the requested glyph, as the native reader does.
+        const rest=poly.filter(p=>dist(p as Pt,curve.to)>.01),box=ownBox(req.snk.atoms[0]);
+        if(rest.length && box) {
+          const base:Pt=[rest.reduce((n,p)=>n+p[0],0)/rest.length,rest.reduce((n,p)=>n+p[1],0)/rest.length];
+          const direction=Router.unit([curve.to[0]-base[0],curve.to[1]-base[1]]);
+          if(rayBox(curve.to,direction,box)===null)cost+=1e8;
+        }
+      }
+      return cost;
+    };
+    try{
+      const r=Router.route([source],targets,L,width,score),arrow=model(r.curve,r.head,req,r.side),polys=arrowShapes(arrow,ctx.f,L);
+      if(r.needsSpace)problems.push(`router ${req.id}: no collision-free candidate; local spacing required (cost ${r.cost.toFixed(1)})`);
+      done.push({req,arrow,polys,info:{router:'cubic',controls_px:r.curve,chord_bonds:r.chord/L,cost:r.cost,height:r.height,head_px:r.head}});
+    }catch(e){
+      // Keep an inspectable best-effort drawing, explicitly flagged; never claim that a short chord met R-2.
+      let best:any;
+      for(const t of targets)for(const side of [1,-1])for(const h of [.35,.4,.45,.5]){
+        const c=Router.controls(source,t.point,h,side,t.arrival),head=Router.headLength(dist(source,t.point),L,width),cost=score(c,head,side);
+        if(!best||cost<best.cost)best={c,head,cost,side};
+      }
+      if(!best)throw e;
+      const arrow=model(best.c,best.head,req,best.side),polys=arrowShapes(arrow,ctx.f,L);
+      problems.push(`router ${req.id}: R-2 NOT MET: no anchored 0.6-bond chord; best-effort chord ${(dist(source,best.c.to)/L).toFixed(3)}`);
+      done.push({req,arrow,polys,info:{router:'cubic',rule_failure:'minimum chord',chord_bonds:dist(source,best.c.to)/L,cost:best.cost}});
+    }
+  }
+  return {done,problems,ms:now()-t0};
+}
 
 // ---------------------------------------------------------------- main ---------
 (window as any).drawFigure = async (job: any) => {
@@ -2252,6 +2430,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   mol.captions ??= [];
   const ctx = makeCtx(mol), {f, pt, measure} = ctx;
   const refs: string[] = job.refs ?? [];
+  if (f.electronArrowStyle?.electron_arrow_router) for (const r of job.curved ?? []) if (r.snk.kind === 'atom') mol.atoms[r.snk.atoms[0]].shown = true;
   const before = atomPxOf(mol);
 
   // 1. label-label bonds (after the folded hydrogens have their side: it decides how much line shows)
@@ -2260,7 +2439,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   keepHydrogenSides(mol, ctx, job);
   T.labels = now() - t;
   const lengthen = lengthenLabelBonds(mol, ctx, job);
-  const stretched = stretchArrowBonds(mol, job);
+  const stretched = f.electronArrowStyle?.electron_arrow_router ? [] : stretchArrowBonds(mol, job);
   T.lengthen = lengthen.ms;
   // captions tied to an atom (residue labels) move with it
   const followCaptions = (was: Pt[]) => {
@@ -2272,6 +2451,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
     }
   };
   followCaptions(before);
+  if (f.electronArrowStyle?.electron_arrow_router) { routerLayout(mol, ctx, job); placeFoldedHydrogens(mol, ctx, job); keepHydrogenSides(mol, ctx, job); }
   t = now();
   fitShortHashes(mol, ctx);
   placeLonePairs(mol, ctx, job);
@@ -2300,9 +2480,34 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   T.boxes = boxed.ms;
   // 3. curved arrows (first, leaving the numbers' seats free where they can), 4. numbers (after the arrows), 5. titles
   const seats = placeNumbers(mol, ctx, job, [], true).seats;
-  const routed = routeArrows(mol, ctx, job, seats);
+  let routed = f.electronArrowStyle?.electron_arrow_router ? routeRuleArrows(mol, ctx, job) : routeArrows(mol, ctx, job, seats);
+  if (f.electronArrowStyle?.electron_arrow_router && routed.problems.length) {
+    for (const grow of [1.25,1.5]) {
+      if (!routed.problems.length) break;
+      routerLayout(mol, ctx, job, grow); placeFoldedHydrogens(mol, ctx, job); placeRadicals(mol, ctx, job);
+      routed = routeRuleArrows(mol, ctx, job);
+    }
+  }
   T.arrows = routed.ms;
   const curvedPolys = routed.done.flatMap((p) => p.polys);
+  if (f.electronArrowStyle?.electron_arrow_router) {
+    // Joint caption/arrow layout: keep the native full-box plus rules and choose the clearest common height.
+    for (const {cap,a,b} of job.routerPlusSeats ?? []) {
+      const lo=Math.max(a[1],b[1])-.5*L+pt,hi=Math.min(a[3],b[3])+.5*L-pt;
+      const x=(a[2]+b[0])/2,hw=ctx.capWidth('+',cap)/2,hh=(cap.size??ctx.style.captionSize)*pt*.36;
+      let best=-Infinity,bestY=-cap.y*L;
+      for(let k=0;k<=32;k++) {
+        const y=lo+(hi-lo)*k/32,box:Box=[x-hw,y-hh,x+hw,y+hh];let gap=Infinity;
+        for(const poly of curvedPolys)for(let j=0;j<poly.length;j++) {
+          const p=poly[j] as Pt,q=poly[(j+1)%poly.length] as Pt;
+          const n=Math.max(1,Math.ceil(dist(p,q)/pt));
+          for(let z=0;z<=n;z++)gap=Math.min(gap,boxDist([p[0]+(q[0]-p[0])*z/n,p[1]+(q[1]-p[1])*z/n],box));
+        }
+        if(gap>best){best=gap;bestY=y;}
+      }
+      cap.x=x/L;cap.y=-bestY/L;
+    }
+  }
   const numbers = placeNumbers(mol, ctx, job, curvedPolys);
   T.numbers = numbers.ms;
   for (const p of routed.done) mol.arrows!.push(p.arrow);
@@ -2318,7 +2523,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   const oct = writeOct(mol, mol.style, {}, tsCdxml(mol));
   const re = readOct(oct), M = re.mol;
   restoreTsHydrogens(M);
-  const cdxmlText = fitChemDrawPages(oct.slice(0, oct.lastIndexOf('<!--Octet 1 ')));     // Octet's toCdxml output: what a .cdxml holds
+  const cdxmlText = fitChemDrawPages(f.electronArrowStyle?.electron_arrow_router ? toCdxml({...mol, arrows: mol.arrows.map((a: any) => a.curve ? {...a, kind: 'curve'} : a)}, mol.style) : oct.slice(0, oct.lastIndexOf('<!--Octet 1 ')));     // Octet's toCdxml output: what a .cdxml holds
   T.save_reload = now() - t;
   t = now();
   const {d, cls, canvas, g, bounds} = paint(M, ctx);
@@ -2337,8 +2542,8 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   const labelTexts = texts.filter((x) => x.caption === null);          // the label pieces, in d.labels order
   const pcs = piecesOf(M, d, ctx), pieceAtom = new Map<number, number>();
   pcs.forEach((list, i) => list.forEach((p) => pieceAtom.set(p.k, i)));
-  const curvedM: any[] = (M.arrows ?? []).filter((a: any) => a.kind === 'curved' || a.kind === 'fishhook');     // (a file without arrows reads back with none)
-  const straightM: any[] = (M.arrows ?? []).filter((a: any) => !(a.kind === 'curved' || a.kind === 'fishhook'));
+  const curvedM: any[] = (M.arrows ?? []).filter((a: any) => isElectron(a));     // (a file without arrows reads back with none)
+  const straightM: any[] = (M.arrows ?? []).filter((a: any) => !(isElectron(a)));
   const rq: CurvedReq[] = job.curved ?? [];
   const placedIds = routed.done.map((p) => p.req.id);
   const numberCaps = new Set((job.numbers ?? []).map((n: NumberReq) => n.caption));
@@ -2382,7 +2587,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
     const path = arrowPath(a, L) as Pt[];
     let len = 0; for (let q = 1; q < path.length; q++) len += dist(path[q - 1], path[q]);
     const id = placedIds[k] ?? `curved${k}`, req = rq.find((r) => r.id === id);
-    return {id, kind: a.kind, electrons: a.kind === 'fishhook' ? 1 : 2, color: (a.colour ?? '#000000').toLowerCase(), start_head: a.start ?? 'none', end_head: a.end ?? (a.kind === 'fishhook' ? 'half' : 'full'),
+    return {id, kind: isFishhook(a) ? 'fishhook' : 'curved', electrons: isFishhook(a) ? 1 : 2, color: (a.colour ?? '#000000').toLowerCase(), start_head: a.start ?? 'none', end_head: a.end ?? (isFishhook(a) ? 'half' : 'full'),
       start_pt: PP(s), end_pt: PP(e), start_ref: req?.src.kind === 'atom' && d.electrons.some((m: any) => m.atom === req.src.atoms[0] && m.key?.startsWith(req.electrons === 1 ? 'radical' : 'pair') && dist(m.at, s) / pt <= 2)
         ? {kind: 'atom', refs: [refOf(req.src.atoms[0])]} : nearestTarget(s, sourcePairRef), end_ref: nearestTarget(e), bend: a.bend ?? 0, length_pt: P(len),
       requested: req ? {from: req.src, to: req.snk} : null};

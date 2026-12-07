@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Codex for Ibrahim Salama, 2026-12-07: isolated deterministic router path.
 # SPDX-License-Identifier: Apache-2.0
 """Draw a figure from an input file in one command: layout, Octet Draw, save and reload, SVG and PNG, every check.
 
@@ -1697,7 +1698,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             log(line)
         return 1, {'ok': False, 'times_s': times, 'failed': preflight['failed']}
     t1 = time.time()
-    native_backend = draw is None
+    native_backend = draw is None and not resolved.get('style', {}).get('electron_arrow_router')  # new router owns spacing; checks below are unchanged
     _progress('first drawing')
     try:
         draw = draw or _backend()

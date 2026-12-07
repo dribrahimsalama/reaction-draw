@@ -68,7 +68,7 @@ def inspect_spec(data):
         elif k in ('electron_arrow_color', 'reaction_arrow_color', 'condition_text_color', 'title_text_color'):
             if not isinstance(v, str) or not re.fullmatch(r'#[0-9A-Fa-f]{6}', v):
                 bad('style.' + k, 'must be a six-digit #RRGGBB colour')
-        elif k == 'electron_arrow_continuous':
+        elif k in ('electron_arrow_continuous', 'electron_arrow_router'):
             if not isinstance(v, bool):
                 bad('style.' + k, 'must be true or false')
         elif k in ('font', 'number_font'):

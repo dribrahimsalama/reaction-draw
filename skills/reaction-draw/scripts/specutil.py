@@ -24,7 +24,7 @@ RESOLVED_FORMAT = 'resolved/1'
 # ACS style (ACS Document 1996): the values every backend and check uses unless a spec's "style" block changes them.
 ACS_STYLE = {'font': 'Arial', 'font_size_pt': 10.0, 'bond_length_pt': 14.4, 'line_width_pt': 0.6, 'bold_width_pt': 2.0,
              'double_spacing': 0.18, 'label_margin_pt': 1.6, 'hash_spacing_pt': 2.5, 'number_size_pt': 8.0,
-             'number_font': 'Arial', 'electron_arrow_head_scale': 1.0, 'electron_arrow_continuous': False, 'electron_arrow_color': '#000000', 'reaction_arrow_color': '#000000', 'condition_text_color': '#000000', 'title_text_color': '#000000', 'electron_arrow_line_width_pt': None, 'title_size_pt': 10.0}
+             'number_font': 'Arial', 'electron_arrow_router': False, 'electron_arrow_head_scale': 1.0, 'electron_arrow_continuous': False, 'electron_arrow_color': '#000000', 'reaction_arrow_color': '#000000', 'condition_text_color': '#000000', 'title_text_color': '#000000', 'electron_arrow_line_width_pt': None, 'title_size_pt': 10.0}
 CAP_HEIGHT = 0.716          # cap height of Arial per em: a text's (x, y) is the middle of its capital letters
 
 
@@ -229,7 +229,7 @@ def _label_text(text, where):
     """An atom's label or abbreviation is drawn as written, digits after letters as subscripts: no _{...} or ^{...}."""
     if re.search(r'[_^]\{', text):
         raise SpecError('%r: labels and abbreviations take no _{...} or ^{...} markup (digits after letters become '
-                        'subscripts by themselves; a charge goes in "charge"); write substituents as R, R′, R″' % text)
+                        'subscripts by themselves; a charge goes in "charge"); write substituents as R, Râ€², Râ€³' % text)
     return text
 
 
@@ -1075,6 +1075,14 @@ def resolve(spec):
                     pair_counts=collections.Counter('%s:%s' % (a['sid'], a['atom']) for a in panel['lone_pairs']))]
     if problems:
         raise SpecError(problems)
+    if spec['style'].get('electron_arrow_router'):
+        # The rule-based compiler labels receiving atoms so glyph-edge anchors are represented in both geometry and checks.
+        for panel in spec['panels']:
+            for arrow in panel['arrows']:
+                end = arrow['to']
+                if 'sid' in end and end.get('atom2') is None:
+                    sp = spec['species_by_id'][end['sid']]
+                    sp['show'] = set(sp['show']) | {end['atom']}
     iupac_features.prepare_hydrogens(spec)
     lay = layout.compute(spec)
     return _assemble(spec, lay)
@@ -1090,6 +1098,14 @@ def resolve_candidates(spec, panels, count):
     if not isinstance(spec, dict):
         spec = load_spec(spec)
     iupac_features.resolve_new_bond_heads(spec)
+    if spec['style'].get('electron_arrow_router'):
+        # The rule-based compiler labels receiving atoms so glyph-edge anchors are represented in both geometry and checks.
+        for panel in spec['panels']:
+            for arrow in panel['arrows']:
+                end = arrow['to']
+                if end['kind'] == 'atom':
+                    sp = spec['species_by_id'][end['sid']]
+                    sp['show'] = set(sp['show']) | {end['atom']}
     iupac_features.prepare_hydrogens(spec)
     keep = dict(settle.CHOICE)
     settle.CHOICE = dict(keep, **{p: keep.get(p, 0) for p in panels})

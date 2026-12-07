@@ -1,8 +1,8 @@
 {
  "modified_by": "Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.",
  "page": "octet-adapter.html",
- "page_bytes": 633018,
- "page_sha256": "ceb46634ddedc6763725567c009a97d7eb639b30cee09c4b40ef58c91b5d8435",
+ "page_bytes": 652955,
+ "page_sha256": "49d3bdb037039795ff81142a91b478fc3154c5e41bd8c75ee4c15dba8cdf2dd7",
  "octet_draw": {
   "repository": "https://github.com/SamChemMan/Octet-Draw",
   "commit": "934719abf213e0a8c9725256338bcbc0f305cab6",
@@ -10,7 +10,7 @@
   "pinned": "934719abf213e0a8c9725256338bcbc0f305cab6"
  },
  "esbuild": "0.28.2",
- "adapter_sha256": "fcbdf67c07755c4010062410240be5c7b1de729a8c679fa082b451529f494c34",
+ "adapter_sha256": "c0bc8062033921ee44bbe822bb295ffc7bd08821ec88a833227b89e3dc4fcf20",
  "stand_ins": [
   "indigo-ketcher",
   "@tauri-apps/api/core"
@@ -18,11 +18,15 @@
  "inputs": [
   {
    "file": "adapter.ts",
-   "bytes_in_page": 149587
+   "bytes_in_page": 165356
+  },
+  {
+   "file": "arrow_router.ts",
+   "bytes_in_page": 3451
   },
   {
    "file": "arrow_style.ts",
-   "bytes_in_page": 2675
+   "bytes_in_page": 3112
   },
   {
    "file": "Octet-Draw/package.json",
@@ -38,11 +42,11 @@
   },
   {
    "file": "Octet-Draw/src/cdx.ts",
-   "bytes_in_page": 14214
+   "bytes_in_page": 14229
   },
   {
    "file": "Octet-Draw/src/cdxml.ts",
-   "bytes_in_page": 169571
+   "bytes_in_page": 169626
   },
   {
    "file": "Octet-Draw/src/cdxtags.ts",
@@ -70,7 +74,7 @@
   },
   {
    "file": "Octet-Draw/src/cycle.ts",
-   "bytes_in_page": 8231
+   "bytes_in_page": 8234
   },
   {
    "file": "Octet-Draw/src/docstyle.ts",
@@ -78,15 +82,15 @@
   },
   {
    "file": "Octet-Draw/src/edit.ts",
-   "bytes_in_page": 8508
+   "bytes_in_page": 8519
   },
   {
    "file": "Octet-Draw/src/export.ts",
-   "bytes_in_page": 5810
+   "bytes_in_page": 5815
   },
   {
    "file": "Octet-Draw/src/file.ts",
-   "bytes_in_page": 39847
+   "bytes_in_page": 39856
   },
   {
    "file": "Octet-Draw/src/isotopes.ts",
@@ -98,7 +102,7 @@
   },
   {
    "file": "Octet-Draw/src/labels.ts",
-   "bytes_in_page": 7675
+   "bytes_in_page": 7679
   },
   {
    "file": "Octet-Draw/src/mass.ts",
@@ -106,7 +110,7 @@
   },
   {
    "file": "Octet-Draw/src/measured.ts",
-   "bytes_in_page": 18194
+   "bytes_in_page": 18200
   },
   {
    "file": "Octet-Draw/src/metals.ts",
@@ -114,7 +118,7 @@
   },
   {
    "file": "Octet-Draw/src/oct.ts",
-   "bytes_in_page": 3092
+   "bytes_in_page": 3097
   },
   {
    "file": "Octet-Draw/src/pageplot.ts",
@@ -126,19 +130,19 @@
   },
   {
    "file": "Octet-Draw/src/reaction.ts",
-   "bytes_in_page": 14387
+   "bytes_in_page": 14402
   },
   {
    "file": "Octet-Draw/src/render.ts",
-   "bytes_in_page": 94282
+   "bytes_in_page": 94422
   },
   {
    "file": "Octet-Draw/src/richtext.ts",
-   "bytes_in_page": 3150
+   "bytes_in_page": 3157
   },
   {
    "file": "Octet-Draw/src/rings.ts",
-   "bytes_in_page": 3666
+   "bytes_in_page": 3670
   },
   {
    "file": "Octet-Draw/src/spectrumplot.ts",
