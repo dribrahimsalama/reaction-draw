@@ -1,8 +1,8 @@
 {
  "modified_by": "Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.",
  "page": "octet-adapter.html",
- "page_bytes": 632668,
- "page_sha256": "0c50a7a2f95039f287d5cab47cb2eeaefeb066def89cad4a503f8e95de0e56f6",
+ "page_bytes": 633018,
+ "page_sha256": "ceb46634ddedc6763725567c009a97d7eb639b30cee09c4b40ef58c91b5d8435",
  "octet_draw": {
   "repository": "https://github.com/SamChemMan/Octet-Draw",
   "commit": "934719abf213e0a8c9725256338bcbc0f305cab6",
@@ -22,7 +22,7 @@
   },
   {
    "file": "arrow_style.ts",
-   "bytes_in_page": 2325
+   "bytes_in_page": 2675
   },
   {
    "file": "Octet-Draw/package.json",

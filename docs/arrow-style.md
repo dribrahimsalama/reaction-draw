@@ -9,3 +9,5 @@ All keys go in the input `style` object. Omitting them retains v1.1.0 rendering.
 
 `electron_arrow_color`, `reaction_arrow_color`, `condition_text_color`, `title_text_color`: six-digit `#RRGGBB` strings, each default `#000000`. Colour validators still reject any arrow whose exported paint differs from the requested value. Conditions and panel titles remain native editable captions.
 
+`electron_arrow_line_width_pt`: positive finite number in points; omitted/default `null` inherits `line_width_pt` (explicit JSON null is invalid). It changes only electron shafts. Head length remains independent of this width: setting width to 1.3 times the bond line and head scale to 2 doubles the original head without a further 1.3 multiplier. Native CDXML stores LineWidth and compensated HeadSize.
+

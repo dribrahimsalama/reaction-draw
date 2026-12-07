@@ -2334,10 +2334,15 @@ function electronAppearance(a, f) {
   if (!electron(a)) return a;
   const scale = f.electronArrowStyle?.electron_arrow_head_scale ?? 1;
   const color = f.electronArrowStyle?.electron_arrow_color;
+  const width = f.electronArrowStyle?.electron_arrow_line_width_pt;
+  const basePt = f.line / (4 / 3 * f.k);
+  if (width !== void 0) return { ...a, width, headSize: headOfLength(8 * scale * basePt / width), ...color ? { colour: color } : {} };
   return scale === 1 && !color ? a : { ...a, ...scale !== 1 ? { headSize: headOfLength(8 * scale) } : {}, ...color ? { colour: color } : {} };
 }
 function arrowShapes2(a, f, k) {
-  const styled2 = electronAppearance(a, f), shapes = arrowShapes(styled2, f, k);
+  const styled2 = electronAppearance(a, f);
+  if (electron(a) && styled2.width !== void 0) f = { ...f, line: styled2.width * (4 / 3) * f.k };
+  const shapes = arrowShapes(styled2, f, k);
   if (!electron(a) || !f.electronArrowStyle?.electron_arrow_continuous) return shapes;
   let pts = arrowPath(styled2, k);
   const { start, end } = headsOf(styled2), hs = headSize(styled2);

@@ -6,10 +6,15 @@ export function electronAppearance(a: any, f: any) {
   if (!electron(a)) return a;
   const scale = f.electronArrowStyle?.electron_arrow_head_scale ?? 1;
   const color = f.electronArrowStyle?.electron_arrow_color;
+  const width = f.electronArrowStyle?.electron_arrow_line_width_pt;
+  const basePt = f.line / ((4/3)*f.k);
+  if (width !== undefined) return {...a, width, headSize: headOfLength(8 * scale * basePt / width), ...(color ? {colour: color} : {})};
   return scale === 1 && !color ? a : {...a, ...(scale !== 1 ? {headSize: headOfLength(8 * scale)} : {}), ...(color ? {colour: color} : {})};
 }
 export function arrowShapes(a: any, f: any, k: number): number[][][] {
-  const styled = electronAppearance(a, f), shapes = nativeArrowShapes(styled, f, k);
+  const styled = electronAppearance(a, f);
+  if (electron(a) && styled.width !== undefined) f = {...f, line: styled.width * (4/3)*f.k};
+  const shapes = nativeArrowShapes(styled, f, k);
   if (!electron(a) || !f.electronArrowStyle?.electron_arrow_continuous) return shapes;
   // No label mask exists in v1.1.0. Use one joined shaft instead of separate
   // quadrilaterals; endpoint clearance and routing constraints remain intact.
