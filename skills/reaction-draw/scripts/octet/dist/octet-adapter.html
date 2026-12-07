@@ -2336,7 +2336,45 @@ function electronAppearance(a, f) {
   return scale === 1 ? a : { ...a, headSize: headOfLength(8 * scale) };
 }
 function arrowShapes2(a, f, k) {
-  return arrowShapes(electronAppearance(a, f), f, k);
+  const styled2 = electronAppearance(a, f), shapes = arrowShapes(styled2, f, k);
+  if (!electron(a) || !f.electronArrowStyle?.electron_arrow_continuous) return shapes;
+  let pts = arrowPath(styled2, k);
+  const { start, end } = headsOf(styled2), hs = headSize(styled2);
+  const factor = styled2.bend ? 1 : Math.min(1, 2 * Math.hypot(styled2.to[0] - styled2.from[0], styled2.to[1] - styled2.from[1]) * k / 3 / (hs.length * f.line || 1));
+  const trim = (points, length) => {
+    const p = points.map((q) => [...q]);
+    while (length > 0 && p.length > 1) {
+      const q = p[p.length - 1], r = p[p.length - 2], d = Math.hypot(q[0] - r[0], q[1] - r[1]);
+      if (d > length) {
+        p[p.length - 1] = q.map((v, j) => v + (r[j] - v) * length / d);
+        break;
+      }
+      length -= d;
+      p.pop();
+    }
+    return p;
+  };
+  const notch = hs.centre * f.line * (styled2.scale ?? 1) * factor;
+  if (end === "full") pts = trim(pts, notch);
+  if (start === "full") pts = trim(pts.reverse(), notch).reverse();
+  const unit2 = (p) => {
+    const n = Math.hypot(...p) || 1;
+    return p.map((v) => v / n);
+  };
+  const normals = pts.slice(1).map((q, i) => {
+    const u = unit2([q[0] - pts[i][0], q[1] - pts[i][1]]);
+    return [-u[1], u[0]];
+  });
+  const hw = f.line * (styled2.scale ?? 1) / 2;
+  const offsets = pts.map((p, i) => {
+    const n = normals[Math.min(i, normals.length - 1)], prev = normals[Math.max(0, i - 1)];
+    const m = unit2([n[0] + prev[0], n[1] + prev[1]]), d = Math.max(0.25, m[0] * n[0] + m[1] * n[1]);
+    return m.map((v) => v * hw / d);
+  });
+  const side = (sign3) => pts.map((p, i) => p.map((v, j) => v + sign3 * offsets[i][j]));
+  if (styled2.head && styled2.head !== "solid") return shapes;
+  const count = (start === "none" ? 0 : 1) + (end === "none" ? 0 : 1);
+  return [[...side(1), ...side(-1).reverse()], ...count ? shapes.slice(-count) : []];
 }
 
 var PAGES = {

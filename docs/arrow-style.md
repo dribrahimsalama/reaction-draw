@@ -5,3 +5,5 @@ All keys go in the input `style` object. Omitting them retains v1.1.0 rendering.
 
 `electron_arrow_head_scale`: positive numeric multiplier of the original eight-line-width electron head; default `1.0`. Set `2.0` for twice the head length and barb width. Reaction heads are unchanged.
 
+`electron_arrow_continuous`: boolean, default `false`. For solid-headed electron arrows, `true` emits one connected shaft outline instead of separate tessellation bars. It removes raster seams, not chemical endpoint clearances. There is no electron-arrow label-gap mask in this version. Hollow and angled head modes retain their native shaft.
+

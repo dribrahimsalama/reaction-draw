@@ -704,7 +704,7 @@ def build_job(resolved, options=None):
                  for k, a in enumerate(atoms) if any(a.get(key) for key in ('hidden_h', 'preserve_h', 'radical', 'isotope')) or a.get('oxidation') is not None}
     if chemistry:
         doc['annotations'].append({'keyword': 'figure-chemistry', 'content': json.dumps(chemistry, sort_keys=True)})
-    arrow_style = {k: v for k, v in style.items() if k.startswith(('electron_arrow_', 'reaction_arrow_', 'condition_text_', 'title_text_')) and v != {'electron_arrow_head_scale': 1.0}.get(k)}
+    arrow_style = {k: v for k, v in style.items() if k.startswith(('electron_arrow_', 'reaction_arrow_', 'condition_text_', 'title_text_')) and v != {'electron_arrow_head_scale': 1.0, 'electron_arrow_continuous': False}.get(k)}
     if arrow_style:
         doc['annotations'].append({'keyword': 'figure-arrow-style', 'content': json.dumps(arrow_style, sort_keys=True)})
     if arrows:

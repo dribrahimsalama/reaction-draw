@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Codex for Ibrahim Salama, 2026-12-06: opt-in teaching arrow styles.
 # SPDX-License-Identifier: Apache-2.0
 """Browser-free, accumulating spec diagnostics; the normal loader still checks the result."""
 import difflib
@@ -64,6 +65,9 @@ def inspect_spec(data):
     for k, v in obj(data.get('style') or {}, 'style').items():
         if k not in su.ACS_STYLE:
             bad('style', 'unknown key %r' % k)
+        elif k == 'electron_arrow_continuous':
+            if not isinstance(v, bool):
+                bad('style.' + k, 'must be true or false')
         elif k in ('font', 'number_font'):
             if not isinstance(v, str) or not v.strip():
                 bad('style.' + k, 'must be a font name')
