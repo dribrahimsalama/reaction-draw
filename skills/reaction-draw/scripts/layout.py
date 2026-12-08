@@ -88,6 +88,8 @@ def ang(dx, dy):
 HAND_LENGTH_FAR = 0.6      # bonds: hand coordinates this far from one bond apart are repaired (place) ...
 HAND_COLLAPSE_DEG = 60     # ... or 0.25 bond off with a bond angle at either atom under this (a squeezed-in atom); a
                            # long bond kept on purpose with standard angles (a 1.5-bond acyl carbon) stays as given
+METAL_LINE = 0.5           # bonds: line a hand-placed one-atom end far from its metal keeps between the two labels
+LABEL_GAP = 0.08           # ... with this much white beside each label box
 HAND_REPAIR_ELEMENTS = {'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'}
 SNAP_CLEAR = 0.9           # bonds: an end group turned by snap_substituents keeps this far (or as far as it stood) from every other atom
 ORIENT_GAIN = 0.5          # bonds: hand coordinates of a molecule drawn turned against the same molecule in an earlier
@@ -1669,6 +1671,35 @@ class Layout(object):
                     xy[m] = add(o, q)
             self.notes.append('%s: hand coordinates put %d %.2f bonds from %d; set the bonds of %d one bond long in standard seats'
                               % (sid, mol.map[free], was, mol.map[anchor], mol.map[anchor]))
+        # A one-atom end (a residue name, a lone donor atom) that hand coordinates hold far from the metal it binds
+        # comes back along the given direction until METAL_LINE of the bond's line shows between the two labels
+        # (their boxes and LABEL_GAP each), at least one bond
+        from iupac_features import METALS
+
+        def cut(m, u, pos):
+            x1, y1, x2, y2 = self.label_box(sid, m, pos)
+            x, y = pos[m]
+            ts = [(e - c) / d for d, c, lo, hi in ((u[0], x, x1, x2), (u[1], y, y1, y2)) if abs(d) > 1e-9
+                  for e in ((hi,) if d > 0 else (lo,))]
+            return max(0.0, min(ts or [0.0])) + LABEL_GAP
+        for edge in sorted(mol.order, key=sorted):
+            for metal, end in (sorted(edge), sorted(edge)[::-1]):
+                if metal not in fixed or end not in fixed or mol.atoms[metal]['symbol'] not in METALS \
+                        or mol.atoms[end]['symbol'] in METALS or len(mol.adj[end]) != 1 or sp.get('ts'):
+                    continue
+                o, q = xy[mol.map[metal]], xy[mol.map[end]]
+                was = dist(o, q)
+                if abs(was - 1) <= 0.25 or was < 1e-6:
+                    continue
+                u = ((q[0] - o[0]) / was, (q[1] - o[1]) / was)
+                pos = dict(xy)
+                pos[mol.map[end]] = (o[0] + u[0], o[1] + u[1])
+                want = max(1.0, cut(mol.map[metal], u, pos) + cut(mol.map[end], (-u[0], -u[1]), pos) + METAL_LINE)
+                if want >= was - 0.05:
+                    continue
+                xy[mol.map[end]] = (o[0] + u[0] * want, o[1] + u[1] * want)
+                self.notes.append('%s: hand coordinates put %d %.2f bonds from metal %d; brought to %.2f'
+                                  % (sid, mol.map[end], was, mol.map[metal], want))
         positioned = iupac_positions(mol, {i: xy[mol.map[i]] for i in range(mol.n)},
                                      {mol.idx[m] for m in self.kept_centers.get(sid, ())},
                                      crowded=lambda pos: self.letter_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}),

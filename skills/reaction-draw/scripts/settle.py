@@ -37,6 +37,14 @@ CHUNK = 256             # rows scored per numpy pass
 GAP = 2000              # score per bond the white between two molecules falls short of SPECIES_GAP
 ARROW_BAND = 0.25       # a dotted line, or a third molecule's bond or label, this near (bonds) the chord of a curved
                         # arrow meets the arrow's bulge
+HEAD_BOND_FROM = 0.15   # the other bonds of an atom an arrow between molecules reaches block it from this far out (bonds)
+HEAD_BAND = 0.1         # ... when its arc runs this near (bonds): a head that comes in along one of them covers it
+# a charge of two or more on a labelled atom (the 2+ of a metal), written as text where Octet's signSpot puts it: up
+# right of the symbol, else up left, when 30 degrees or more off every bond, else out in the widest gap between them;
+# its size and offsets against the cap height (measured on metal_1: 8.1 x 5.0 pt beside a 6.95 pt Zn)
+SIGN_W, SIGN_H = 1.17, 0.72   # the sign's box (cap heights)
+SIGN_IN = 0.07                # how far it reaches back over the atom (cap heights)
+SIGN_OUT = 1.3                # from the atom to its middle in a gap (cap heights)
 REACH = 2.0             # reacting atoms farther apart than their contact distance plus this (bonds) leave their arrow
 REACH_W = 100           # no clear route: score per bond beyond it
 LABEL_CLEAR = 0.1       # a dotted line's drawn part closer than this to another atom's label: a contact (bonds);
@@ -116,9 +124,10 @@ def _arc(a, b, bend, steps=ARC_STEPS):
             + (4.0 * bend * t * (1.0 - t))[:, None] * n[..., None, :])
 
 
-def _arc_blocked(a, b, P, Q, B):
+def _arc_blocked(a, b, P, Q, B, W=None, WB=None):
     """For each row, the fewest bonds (P-Q, (R, E, 2)) and label boxes (B, (R, J, 4)) within ARROW_BAND of one arc
-    a -> b ((R, 2)) of ARC_BENDS: the ink a curved arrow between these ends cannot keep off."""
+    a -> b ((R, 2)) of ARC_BENDS: the ink a curved arrow between these ends cannot keep off. W (E,): each bond's own
+    band in place of ARROW_BAND; WB (J,): each box's."""
     # every arc lies in its chord's box grown by its bend x the chord: a bond or box farther than ARROW_BAND from the box
     # of all the rows' arcs counts in no row, and a row at 0 stays there (the same counts, fewer distances)
     grow = max(abs(x) for x in ARC_BENDS) * float(np.hypot(*(b - a).T).max()) + ARROW_BAND + 1e-6
@@ -126,10 +135,12 @@ def _arc_blocked(a, b, P, Q, B):
     if P is not None:
         out = (((P[..., 0] < lo[0]) & (Q[..., 0] < lo[0])) | ((P[..., 0] > hi[0]) & (Q[..., 0] > hi[0]))
                | ((P[..., 1] < lo[1]) & (Q[..., 1] < lo[1])) | ((P[..., 1] > hi[1]) & (Q[..., 1] > hi[1]))).all(axis=0)
-        P, Q = (P[:, ~out], Q[:, ~out]) if (~out).any() else (None, None)
+        W = np.full(P.shape[1], ARROW_BAND) if W is None else np.asarray(W, dtype=float)
+        P, Q, W = (P[:, ~out], Q[:, ~out], W[~out]) if (~out).any() else (None, None, None)
     if B is not None:
         out = ((B[..., 2] < lo[0]) | (B[..., 0] > hi[0]) | (B[..., 3] < lo[1]) | (B[..., 1] > hi[1])).all(axis=0)
-        B = B[:, ~out] if (~out).any() else None
+        WB = np.full(B.shape[1], ARROW_BAND) if WB is None else np.asarray(WB, dtype=float)
+        B, WB = (B[:, ~out], WB[~out]) if (~out).any() else (None, None)
     best = np.full(len(a), np.inf)
     if P is None and B is None:
         return np.zeros(len(a))
@@ -141,10 +152,10 @@ def _arc_blocked(a, b, P, Q, B):
         count = np.zeros(len(rows))
         if P is not None:
             d = np.min([_seg_seg(arc[:, k, None], arc[:, k + 1, None], P[rows], Q[rows]) for k in range(ARC_STEPS)], axis=0)
-            count += (d < ARROW_BAND).sum(axis=1)
+            count += (d < W).sum(axis=1)
         if B is not None:
             d = np.min([_seg_box(arc[:, k, None], arc[:, k + 1, None], B[rows]) for k in range(ARC_STEPS)], axis=0)
-            count += (d < ARROW_BAND).sum(axis=1)
+            count += (d < WB).sum(axis=1)
         best[rows] = np.minimum(best[rows], count)
     return best
 
@@ -220,6 +231,10 @@ class Panel(object):
             for i, a in enumerate(mol.atoms):
                 if circled and abs(a['charge']) == 1 and mol.labeled(i):
                     self.extras.append((sid, mol.map[i], CIRCLE_HALF, CIRCLE_OFF, aims.get((sid, mol.map[i])) or None))
+        # the text signs of charges of two or more on labelled atoms with bonds: (sid, map, maps of its bonded atoms)
+        self.signs = [(sid, lay.mol[sid].map[i], [lay.mol[sid].map[j] for j in lay.mol[sid].adj[i]])
+                      for sid in sids for i, a in enumerate(lay.mol[sid].atoms)
+                      if abs(a['charge']) >= 2 and lay.mol[sid].labeled(i) and lay.mol[sid].adj[i]]
         self.hb = [(a['sid'], a['atom'], b['sid'], b['atom']) for a, b in lay.panels[lay.pidx[pid]]['hbonds']]
         self.hb_pairs = {frozenset(((sa, ma), (sb, mb))) for sa, ma, sb, mb in self.hb if sa != sb}
         # curved arrows as the chords between their ends: a dotted line across one is a crossing
@@ -278,6 +293,32 @@ class Panel(object):
             out[start:start + CHUNK] = self._score(present, geo, rows[start:start + CHUNK])
         return out
 
+    def _sign_boxes(self, pts, refs):
+        """[(atom index, (R, 4) box)]: where each text sign of self.signs falls in each row (SIGN_W ...)."""
+        h, out = self.height, []
+        w, t = SIGN_W * h, SIGN_H * h
+        for sid, m, nbrs in self.signs:
+            if (sid, m) not in refs:
+                continue
+            X = pts[:, refs[(sid, m)]]
+            ang = np.stack([np.arctan2(*(pts[:, refs[(sid, n)]] - X)[:, ::-1].T) for n in nbrs if (sid, n) in refs], axis=1)
+            def clear(c):
+                v = np.arctan2(c[:, 1] - X[:, 1], c[:, 0] - X[:, 0])
+                d = np.abs((ang - v[:, None] + np.pi) % (2 * np.pi) - np.pi)
+                return (d >= np.radians(30)).all(axis=1)
+            up = X[:, 1] - 0.5 * h - t / 2
+            ur = np.stack([X[:, 0] - SIGN_IN * h + w / 2, up], axis=1)
+            ul = np.stack([X[:, 0] + SIGN_IN * h - w / 2, up], axis=1)
+            # the middle of the widest gap between the bonds (up right on a tie, as signSpot)
+            srt = np.sort(ang % (2 * np.pi), axis=1)
+            span = np.diff(np.concatenate([srt, srt[:, :1] + 2 * np.pi], axis=1), axis=1)
+            k = np.argmax(span - 1e-6 * np.abs(((srt + span / 2) + np.pi / 4 + np.pi) % (2 * np.pi) - np.pi), axis=1)
+            mid = srt[np.arange(len(X)), k] + span[np.arange(len(X)), k] / 2
+            gap = X + SIGN_OUT * h * np.stack([np.cos(mid), np.sin(mid)], axis=1)
+            c = np.where(clear(ur)[:, None], ur, np.where(clear(ul)[:, None], ul, gap))
+            out.append((refs[(sid, m)], np.concatenate([c - [w / 2, t / 2], c + [w / 2, t / 2]], axis=1)))
+        return out
+
     def _score(self, present, geo, rows):
         R = len(rows)
         off, aoff, refs, lab_ref, lab_atom, bonds, sp_atom, side = {}, {}, {}, [], [], [], [], []
@@ -310,6 +351,7 @@ class Panel(object):
         total = np.zeros(R)
         short_sum = np.zeros(R)
         sp_atom = np.array(sp_atom, dtype=int)
+        signs = self._sign_boxes(pts, refs)
         for ends_from, ends_to in self.chords:
             if not all(r in refs for r in ends_from + ends_to):
                 continue
@@ -325,9 +367,34 @@ class Panel(object):
             else:
                 e = np.nonzero(~np.isin(sp_atom[bonds[:, 0]], own))[0] if len(bonds) else []
                 j = np.nonzero(~np.isin(sp_atom[lab_atom], own))[0] if n_lab else []
-            if len(e) or len(j):
-                got = _arc_blocked(a, b, pts[:, bonds[e, 0]] if len(e) else None, pts[:, bonds[e, 1]] if len(e) else None,
-                                   boxes[:, j] if len(j) else None)
+            P = pts[:, bonds[e, 0]] if len(e) else None
+            Q = pts[:, bonds[e, 1]] if len(e) else None
+            W = np.full(len(e), ARROW_BAND) if len(e) else None
+            if len(own) > 1 and len(bonds):
+                # the other bonds of an atom the head reaches, from where its label stops hiding them (HEAD_BOND_FROM)
+                to = [refs[r] for r in ends_to]
+                mine = set(refs[r] for r in ends_from + ends_to)
+                near = [k for k in range(len(bonds)) if (bonds[k, 0] in to) != (bonds[k, 1] in to)
+                        and not (bonds[k, 0] in mine and bonds[k, 1] in mine)]
+                if near:
+                    o = np.where(np.isin(bonds[near, 0], to), bonds[near, 0], bonds[near, 1])
+                    f = np.where(np.isin(bonds[near, 0], to), bonds[near, 1], bonds[near, 0])
+                    po, pf = pts[:, o], pts[:, f]
+                    P2, Q2 = po + HEAD_BOND_FROM * (pf - po), pf
+                    P = P2 if P is None else np.concatenate([P, P2], axis=1)
+                    Q = Q2 if Q is None else np.concatenate([Q, Q2], axis=1)
+                    W2 = np.full(len(near), HEAD_BAND)
+                    W = W2 if W is None else np.concatenate([W, W2])
+            B = boxes[:, j] if len(j) else None
+            WB = np.full(len(j), ARROW_BAND) if len(j) else None
+            # the text sign of the atom the head reaches: the head comes in clear of it as of the atom's bonds
+            mine_s = [sb for r, sb in signs if r in [refs[x] for x in ends_to]]
+            if mine_s:
+                S = np.stack(mine_s, axis=1)
+                B = S if B is None else np.concatenate([B, S], axis=1)
+                WB = np.full(S.shape[1], HEAD_BAND) if WB is None else np.concatenate([WB, np.full(S.shape[1], HEAD_BAND)])
+            if P is not None or B is not None:
+                got = _arc_blocked(a, b, P, Q, B, W, WB)
                 total += got
                 if R == 1 and len(own) > 1 and got[0] > 0:
                     self.blocked |= {r[0] for r in ends_from + ends_to}
