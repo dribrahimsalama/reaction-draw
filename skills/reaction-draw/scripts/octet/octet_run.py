@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import chemdraw_compat                    # same directory: figure.cdxml for ChemDraw
+import highlights as _highlights
 
 # multiplies every browser wait (start, page load, screenshot); a slow machine such as a CI runner sets it higher
 WAIT_SCALE = float(os.environ.get('OCTET_DRAW_TIMEOUT_SCALE') or 1)
@@ -148,8 +149,13 @@ def run_job(job_path):
                         raise ValueError('the adapted file does not restore to the written one')
                 except Exception as e:                        # keep Octet's own file
                     shown, compat_error = res['cdxml'], '%s: %s' % (type(e).__name__, e)
+                svg_out = res['svg']
+                if job['page'].get('highlights'):
+                    svg_out, shown = _highlights.apply_highlights(
+                        svg_out, shown, job['page']['highlights'],
+                        res['report'], job['page'].get('style'), job['page'].get('refs'))
                 (out / 'figure.cdxml').write_text(shown, encoding='utf-8')
-                (out / 'figure.svg').write_text(res['svg'], encoding='utf-8')
+                (out / 'figure.svg').write_text(svg_out, encoding='utf-8')
                 # the .cdxml file, read in a fresh page with Octet's CDXML reader alone, is what reload.json gives as "cdxml_only"
                 t = time.perf_counter()
                 fresh = browser.new_page(viewport={'width': 1600, 'height': 900})
@@ -165,11 +171,11 @@ def run_job(job_path):
                 fresh.close()
                 T['read_cdxml'] = time.perf_counter() - t
                 t = time.perf_counter()
-                (out / 'figure.png').write_bytes(png(browser, res['svg'], job['dpi'], job.get('png_width')))
+                (out / 'figure.png').write_bytes(png(browser, svg_out, job['dpi'], job.get('png_width')))
                 T['png'] = time.perf_counter() - t
                 if job.get('small_dpi'):
                     t = time.perf_counter()
-                    (out / 'figure_small.png').write_bytes(png(browser, res['svg'], job['small_dpi']))
+                    (out / 'figure_small.png').write_bytes(png(browser, svg_out, job['small_dpi']))
                     T['preview_png'] = time.perf_counter() - t
                 version = browser.version
             finally:

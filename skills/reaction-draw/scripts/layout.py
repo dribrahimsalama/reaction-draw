@@ -1294,6 +1294,19 @@ class Layout(object):
                 ys += [b[1], b[3]]
         return (min(xs), min(ys), max(xs), max(ys)) if xs else (0.0, 0.0, 0.0, 0.0)
 
+    def atom_bbox(self, atom_refs):
+        xs, ys = [], []
+        cache = {}
+        for ref in atom_refs:
+            sid, mp_s = ref.rsplit(':', 1)
+            mp = int(mp_s)
+            if sid not in cache:
+                cache[sid] = self.expanded(sid, self.xy[sid])
+            b = self.label_box(sid, mp, cache[sid])
+            xs += [b[0], b[2]]
+            ys += [b[1], b[3]]
+        return (min(xs), min(ys), max(xs), max(ys)) if xs else (0.0, 0.0, 0.0, 0.0)
+
     # ---- placement
     def place(self, sid, xy):
         sp = self.sp[sid]
@@ -2645,6 +2658,18 @@ class Layout(object):
                     sub_w = text_width(_su.plain_text(frame['polymer']['subscript']), size * 0.85, bpt)
                     box = (min(box[0], bx[0] - .25), min(box[1], bx[1] - .55),
                            max(box[2], bx[2] + .35 + sub_w), max(box[3], bx[3] + .65))
+                elif any(k in frame for k in ('atoms', 'fill', 'stroke', 'color', 'dashed', 'rx', 'label')):
+                    parts = []
+                    if frame.get('species'):
+                        parts.append(self.bbox(['%s.%s' % (p['id'], k) for k in frame['species']]))
+                    if frame.get('atoms'):
+                        parts.append(self.atom_bbox(frame['atoms']))
+                    bx = (min(t[0] for t in parts), min(t[1] for t in parts),
+                          max(t[2] for t in parts), max(t[3] for t in parts))
+                    pad = frame.get('pad', 0.28)
+                    top_extra = 0.50 if frame.get('label') else 0.0
+                    box = (min(box[0], bx[0] - pad), min(box[1], bx[1] - pad - top_extra),
+                           max(box[2], bx[2] + pad), max(box[3], bx[3] + pad))
             pboxes[p['id']] = box
         # reaction arrows: length per row = longest label + margins (at least ARROW_MIN)
         arrows = spec['reaction_arrows']
@@ -2867,9 +2892,29 @@ class Layout(object):
                                   'kind': 'brackets',
                                   'polymer': dict(poly, atoms=sids)})
                 else:
-                    bx = self.bbox(sids)
-                    boxes.append({'x1': bx[0] + ox - b['pad'], 'y1': bx[1] + oy - b['pad'], 'x2': bx[2] + ox + b['pad'], 'y2': bx[3] + oy + b['pad'], 'kind': b.get('kind', 'box'),
-                                  **({'ts': b['ts'], 'ts_species': sids} if b.get('ts') else {})})
+                    parts = []
+                    if sids:
+                        parts.append(self.bbox(sids))
+                    if b.get('atoms'):
+                        parts.append(self.atom_bbox(b['atoms']))
+                    bx = (min(t[0] for t in parts), min(t[1] for t in parts),
+                          max(t[2] for t in parts), max(t[3] for t in parts))
+                    is_hl = any(k in b for k in ('atoms', 'fill', 'stroke', 'color', 'dashed', 'rx', 'label', 'label_color'))
+                    entry = {'x1': bx[0] + ox - b['pad'], 'y1': bx[1] + oy - b['pad'],
+                             'x2': bx[2] + ox + b['pad'], 'y2': bx[3] + oy + b['pad'],
+                             'kind': b.get('kind', 'box'),
+                             **({'ts': b['ts'], 'ts_species': sids} if b.get('ts') else {})}
+                    if is_hl:
+                        entry['highlight'] = True
+                        entry['pad'] = b['pad']
+                        if b.get('atoms'):
+                            entry['atoms'] = list(b['atoms'])
+                        if sids:
+                            entry['species_sids'] = sids
+                        for opt_k in ('fill', 'stroke', 'color', 'dashed', 'rx', 'label', 'label_color'):
+                            if opt_k in b:
+                                entry[opt_k] = b[opt_k]
+                    boxes.append(entry)
             out_panels[pid] = {'title': titles.get(pid), 'texts': texts, 'boxes': boxes,
                                'bbox': (pboxes[pid][0] + ox, pboxes[pid][1] + oy, pboxes[pid][2] + ox, pboxes[pid][3] + oy),
                                'offset': offsets[pid]}

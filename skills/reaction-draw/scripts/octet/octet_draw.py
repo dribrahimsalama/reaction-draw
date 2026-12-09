@@ -578,6 +578,7 @@ def build_job(resolved, options=None):
             e['colour'] = b['color'].lower()
         doc_bonds.append(e)
     ts_frames = []
+    highlights = []
     for p in panels:
         for pair in p.get('pseudobonds', []):
             doc_bonds.append({'atoms': [index[r] for r in pair], 'type': 10})
@@ -586,6 +587,16 @@ def build_job(resolved, options=None):
                 raise OctetError('panel %s: hydrogen bond %r' % (p.get('id'), pair))
             doc_bonds.append({'atoms': [index[pair[0]], index[pair[1]]], 'type': 10})
         for bx in p.get('boxes', []):
+            if bx.get('highlight'):
+                hl = {'kind': bx.get('kind', 'box'),
+                      'pad': float(bx.get('pad', 0.28)),
+                      'x1': round(float(bx['x1']), 4), 'y1': round(float(bx['y1']), 4),
+                      'x2': round(float(bx['x2']), 4), 'y2': round(float(bx['y2']), 4)}
+                for opt_k in ('atoms', 'species_sids', 'fill', 'stroke', 'color', 'dashed', 'rx', 'label', 'label_color'):
+                    if opt_k in bx:
+                        hl[opt_k] = bx[opt_k]
+                highlights.append(hl)
+                continue
             s = {'kind': bx.get('kind', 'box'), 'x1': round(float(bx['x1']), 4), 'y1': round(-float(bx['y1']), 4),
                  'x2': round(float(bx['x2']), 4), 'y2': round(-float(bx['y2']), 4)}
             if s['kind'] not in ('box', 'rounded', 'oval', 'brackets'):
@@ -727,6 +738,7 @@ def build_job(resolved, options=None):
     page = {'doc': json.dumps(doc, ensure_ascii=False), 'refs': refs, 'curved': curved, 'numbers': numbers, 'titles': titles, 'attached': attached,
             'captionRoles': roles, 'fixedChargeAngles': fixed_angles, 'sameAtom': same, 'straightNames': straight_names, 'style': doc_style, 'moveEnds': move_ends,
             'options': dict(options or {}), 'tsFrames': ts_frames,
+            **({'highlights': highlights} if highlights else {}),
             'metalCenters': [index[g['center']] for p in resolved['panels'] for g in p.get('metal_geometry', [])],
             'fixedLabelAligns': [index[a['ref']] for p in resolved['panels'] for a in p['atoms'] if 'native_align' in a],
             'radicalAngles': {k: a['radical_angle'] for k, a in enumerate(atoms) if a.get('radical_angle') is not None},

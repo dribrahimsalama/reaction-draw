@@ -352,15 +352,29 @@ def inspect_spec(data):
         for bi, b0 in enumerate(seq(p.get('boxes') or [], pw + '.boxes')):
             bw = '%s.boxes[%d]' % (pw, bi)
             b = obj(b0, bw)
-            keys = seq(b.get('species'), bw + '.species')
-            if not keys:
-                bad(bw, 'must enclose at least one species')
+            keys = seq(b.get('species'), bw + '.species') if b.get('species') is not None else []
+            atom_keys = seq(b.get('atoms'), bw + '.atoms') if b.get('atoms') is not None else []
+            if not keys and not atom_keys:
+                bad(bw, 'must enclose at least one species or atom')
             for k in keys:
                 if '%s.%s' % (pid, k) not in species:
                     bad(bw, 'unknown species %r in this panel' % k)
+            for ar in atom_keys:
+                ref(ar, pid, bw + '.atoms', atom_only=True)
             if b.get('kind', 'box') not in ('box', 'rounded', 'oval', 'brackets'):
                 bad(bw, 'kind must be box, rounded, oval or brackets')
             number(b.get('pad', 0.35), bw + '.pad')
+            for ck in ('fill', 'stroke', 'color', 'label_color'):
+                if b.get(ck) is not None:
+                    cv = b[ck]
+                    if not isinstance(cv, str) or (cv != 'none' and not re.fullmatch(r'#[0-9a-fA-F]{6}', cv)):
+                        bad(bw + '.' + ck, 'must be #rrggbb or "none"')
+            if 'dashed' in b and not isinstance(b['dashed'], bool):
+                bad(bw + '.dashed', 'must be true or false')
+            if 'rx' in b:
+                number(b['rx'], bw + '.rx', positive=True)
+            if 'label' in b and not isinstance(b['label'], str):
+                bad(bw + '.label', 'must be a string')
         for ti, t0 in enumerate(seq(p.get('texts') or [], pw + '.texts')):
             tw = '%s.texts[%d]' % (pw, ti)
             t = obj(t0, tw)

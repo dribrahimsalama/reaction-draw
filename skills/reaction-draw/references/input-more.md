@@ -9,7 +9,7 @@ Keys for metals, radicals, transition states, free arrow endpoints, and colors. 
 | `eta` | Haptic attachments: `[{"metal":"metal:1", "atoms":["ring:2","ring:3", "ring:4", "ring:5", "ring:6", "ring:7"], "delocalized":true}]`; draws one plain bond to the ligand center. Requires contiguous atoms from a single ligand. Cyclic ligands default to a delocalized curve; use `false` for a system with one localized bond pattern. |
 | `pseudobonds` | Distinct dotted connections between named atoms (using the same pair syntax as `hbonds`); they do not consume valence. |
 | `polyhedron` | If `true`, validates the panel as a coordination-polyhedron view: at least seven donor vertices connected by pseudobonds, with no central metal atom. |
-| `boxes` | Shapes enclosing species: `[{"species": ["asp"], "pad": 0.35}]` (expands to fit labels). `kind` can be `box` (rectangle, default), `rounded`, `oval`, or `brackets`. |
+| `boxes` | Shapes enclosing species or specific atoms: `[{"species": ["asp"], "pad": 0.35}]` or `[{"atoms": ["adipic:8", "adipic:9", "adipic:10"], "kind": "rounded", "fill": "#FDE8E8", "stroke": "#F5B7B1", "pad": 0.25}]`. `kind` can be `box` (rectangle, default), `rounded`, `oval`, or `brackets`. Optional highlight keys: `fill` (`#rrggbb` or `"none"`), `stroke` (`#rrggbb` or `"none"`), `dashed` (`true`/`false`), `rx` (corner radius in bond lengths), `label` (text centered above the box, supporting `_{...}`/`^{...}`), and `label_color` (`#rrggbb`). |
 | `angle_exceptions` | `{"species:map": "reason"}`: allows a chain angle to deviate by more than 10°, with a required reason. |
 
 ## Species

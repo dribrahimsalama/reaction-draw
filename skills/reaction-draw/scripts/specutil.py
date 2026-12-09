@@ -986,15 +986,32 @@ def load_spec_v2(data, path=None):
         iupac_features.prepare_panel(panel, by_id, atom_ref)
         panel['boxes'] = []
         for bi, b in enumerate(p.get('boxes') or []):
-            if not isinstance(b, dict) or not isinstance(b.get('species'), list) or not b['species']:
-                raise SpecError('panel %s boxes[%d] must be {"species": [names], "pad": bond lengths}' % (pid, bi))
-            for k in b['species']:
+            if not isinstance(b, dict):
+                raise SpecError('panel %s boxes[%d] must be an object' % (pid, bi))
+            sp_list = list(b.get('species') or [])
+            atom_list = list(b.get('atoms') or [])
+            if not sp_list and not atom_list:
+                raise SpecError('panel %s boxes[%d] must enclose at least one species or atom' % (pid, bi))
+            for k in sp_list:
                 if k not in panel['species']:
                     raise SpecError('panel %s boxes[%d]: species %r is not in this panel' % (pid, bi, k))
+            atom_refs = []
+            for ar in atom_list:
+                r = atom_ref(ar, pid, 'panel %s boxes[%d].atoms' % (pid, bi))
+                if r['atom2'] is not None:
+                    raise SpecError('panel %s boxes[%d].atoms: name an atom' % (pid, bi))
+                atom_refs.append('%s:%d' % (r['sid'], r['atom']))
             kind = b.get('kind', 'box')
             if kind not in ('box', 'rounded', 'oval', 'brackets'):
                 raise SpecError('panel %s boxes[%d]: "kind" must be box, rounded, oval or brackets' % (pid, bi))
-            panel['boxes'].append({'species': list(b['species']), 'pad': float(b.get('pad', 0.35)), 'kind': kind})
+            default_pad = 0.28 if atom_refs and not sp_list else 0.35
+            box_entry = {'species': sp_list, 'pad': float(b.get('pad', default_pad)), 'kind': kind}
+            if atom_refs:
+                box_entry['atoms'] = atom_refs
+            for opt_k in ('fill', 'stroke', 'color', 'dashed', 'rx', 'label', 'label_color'):
+                if b.get(opt_k) is not None:
+                    box_entry[opt_k] = float(b[opt_k]) if opt_k == 'rx' else b[opt_k]
+            panel['boxes'].append(box_entry)
         for key in panel['species']:
             sp_ = by_id['%s.%s' % (pid, key)]
             if sp_.get('ts'):

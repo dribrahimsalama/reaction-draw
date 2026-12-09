@@ -1921,6 +1921,8 @@ def det_colors(f):
                                                                              norm_color(a.get('color')) or 'black'))
     if f.svg_text:
         want = {norm_color(a.get('color')) for a in f.atoms.values()} | {norm_color(b.get('color')) for b in f.bonds}
+        want |= {norm_color(bx.get(ck)) for p in f.resolved.get('panels', []) for bx in p.get('boxes', [])
+                 if bx.get('highlight') for ck in ('fill', 'stroke', 'color', 'label_color') if bx.get(ck) and bx.get(ck) != 'none'}
         want.discard(None)
         used = _svg_colors(f.svg_text)
         for c in sorted(want - set(used)):
@@ -2005,6 +2007,10 @@ def det_cdxml(f):
     # texts (titles, conditions, free texts, residue names) and numbers: the same as in the full file
     caps = collections.Counter((x['text'], x['role']) for x in c['captions'])
     full_caps = collections.Counter((x['text'], x['role']) for x in f.reload['captions'])
+    for p in f.resolved.get('panels', []):
+        for bx in p.get('boxes', []):
+            if bx.get('highlight') and bx.get('label'):
+                full_caps[(re.sub(r'[_^]\{([^}]*)\}', r'\1', bx['label']), 'text')] += 1
     for (text, role), n in sorted((full_caps - caps).items(), key=str):
         out.append('CDXML alone: %s %r missing (%d)' % (role or 'text', text, n))
     for (text, role), n in sorted((caps - full_caps).items(), key=str):
