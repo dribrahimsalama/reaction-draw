@@ -51,6 +51,9 @@ LINE_CLEAR = 0.5            # ... between a letter and a dotted line, when a cha
                             # (Layout.fit_intra_hbonds)
 RESETTLE_MOVE = 1.0         # bonds: the most another molecule may move when the panel then settles again (Layout._run)
 CAP = 0.716                 # cap height of Arial per em
+POLY_LABEL_CLEAR = 0.42     # bond lengths an SRU bracket keeps from the unit's labels (check_rules: 5 pt from a bond)
+POLY_SPREAD = 50.0          # degrees a continuation bond keeps from the other bonds of its atom
+POLY_FOLD_CLEAR = 0.9       # bond lengths between two atoms of a side group folded in over its repeat unit
 DESCENT = 0.21              # depth of Arial's descenders (g, j, p, q, y) per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
 SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
@@ -1276,6 +1279,7 @@ class Layout(object):
         self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
         self.plus_text = set()          # (panel, text index) of a free "+" text the layout draws as a plus pair
         self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
+        self.poly_frames = {}           # panel -> {index of a polymer frame in its boxes: SRU brackets (x1, y1, x2, y2)}
         self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
         self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
@@ -3047,12 +3051,16 @@ class Layout(object):
             if sp.get('ts') or sp['bond_style'] and any(v in ('wedge', 'hash') for v in sp['bond_style'].values()):
                 continue
             pid = sp['panel']
+            # a polymer's continuation bonds are not end groups: polymer_frame lays them across the brackets
+            poly_ends = {sp['polymer']['left'], sp['polymer']['right']} if sp.get('polymer') else set()
             for m in list(self.xy[sid]):
                 xy = self.xy[sid]
                 i = mol.idx[m]
                 if mol.atoms[i]['symbol'] in METALS or (sp.get('geometry') or {}).get(str(m)):
                     continue
                 nbs = [mol.map[j] for j in mol.adj[i] if mol.map[j] in xy]
+                if poly_ends & set(nbs):
+                    continue
                 deg = lambda q: len([j for j in mol.adj[mol.idx[q]] if mol.map[j] in xy])
                 ring = [q for q in nbs if frozenset((i, mol.idx[q])) in mol.ring_bonds]
                 exo = [q for q in nbs if q not in ring]
@@ -3672,6 +3680,247 @@ class Layout(object):
                 break
         return best[1]
 
+    def polymer_frame(self, b):
+        """The SRU brackets of the polymer frame b, (x1, y1, x2, y2) in the panel frame: the bars clear the repeat
+        unit's ink, and the outer dummy atom of each continuation bond (with a carbonyl O beside an end turned level)
+        moves in self.xy so that the bond crosses its bar.  Fitted before the panel's box is measured, so that the title
+        and the other panels keep clear of the brackets and the subscript."""
+        bpt = self.style['bond_length_pt']
+        size = self.style['font_size_pt']
+        import specutil as _su
+        poly = b['polymer']
+        sid = poly['sid']
+        xy_sp = self.xy[sid]
+        g = self.sp[sid]['graph']
+        m2i = self.sp[sid]['map_to_index']
+        lmp, rmp = poly['left'], poly['right']
+        def _nbr_map(mp):
+            idx = m2i[mp]
+            for e in g['bonds']:
+                if e['a'] == idx:
+                    return g['atoms'][e['b']]['map']
+                if e['b'] == idx:
+                    return g['atoms'][e['a']]['map']
+        la, ra = _nbr_map(lmp), _nbr_map(rmp)
+
+        def cross_single(atom):
+            """A repeat unit of one backbone atom with two side groups (Si of a polysilane) is drawn as a cross: the
+            continuation bonds level on both sides, the larger side group above and the other below, each turned
+            whole about the atom."""
+            nbrs = {}
+            for e in g['bonds']:
+                u, v = g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map']
+                if u in xy_sp and v in xy_sp:
+                    nbrs.setdefault(u, set()).add(v)
+                    nbrs.setdefault(v, set()).add(u)
+            sides = [q for q in nbrs.get(atom, ()) if q not in (lmp, rmp)]
+            if len(sides) != 2:
+                return
+
+            def part(q):
+                seen, todo = {q}, [q]
+                while todo:
+                    x = todo.pop()
+                    for y in nbrs.get(x, ()):
+                        if y != atom and y not in seen:
+                            seen.add(y)
+                            todo.append(y)
+                return seen
+            a = xy_sp[atom]
+            sides.sort(key=lambda q: -len(part(q)))
+            for q, deg in zip(sides, (90.0, 270.0)):
+                turn = deg - ang(xy_sp[q][0] - a[0], xy_sp[q][1] - a[1])
+                turned = transform({m: (xy_sp[m][0] - a[0], xy_sp[m][1] - a[1]) for m in part(q)}, turn)
+                xy_sp.update({m: (a[0] + x, a[1] + y) for m, (x, y) in turned.items()})
+            for end, deg in ((lmp, 180.0), (rmp, 0.0)):
+                u = vec(deg)
+                xy_sp[end] = (a[0] + u[0], a[1] + u[1])
+
+        def tidy_pendants(left, right):
+            """Fold the side groups in over the repeat unit: the part of a side group beyond one of its open-chain single
+            bonds is mirrored across that bond (lengths and angles kept) while that brings the ink that stands out past
+            the two atoms of the continuation bonds in, and no atom comes nearer than POLY_FOLD_CLEAR to another, so the
+            brackets and the continuation bonds stay short."""
+            adj = collections.defaultdict(set)
+            for e in g['bonds']:
+                u, v = g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map']
+                if u in xy_sp and v in xy_sp and lmp not in (u, v) and rmp not in (u, v):
+                    adj[u].add(v)
+                    adj[v].add(u)
+            order = {frozenset((g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map'])): e['order'] for e in g['bonds']}
+            path = [mol_map for mol_map in (self.mol[sid].map[i] for i in self.mol[sid].polymer_path()) if mol_map in adj]
+            on_path = set(path)
+
+            def beyond(u, v):
+                seen, todo = {v}, [v]
+                while todo:
+                    x = todo.pop()
+                    for y in adj[x]:
+                        if y != u and y not in seen:
+                            seen.add(y)
+                            todo.append(y)
+                return seen
+
+            def overhang(xy):
+                xs = []
+                for mp in adj:
+                    if _su.label_text(self.sp[sid], g['atoms'][m2i[mp]], xy):
+                        bx = self.label_box(sid, mp, xy)
+                        xs += [bx[0], bx[2]]
+                    else:
+                        xs.append(xy[mp][0])
+                return max(0.0, xy[left][0] - min(xs)) + max(0.0, max(xs) - xy[right][0])
+
+            def crowded(xy):
+                return sum(1 for u in adj for v in adj if u < v and v not in adj[u] and dist(xy[u], xy[v]) < POLY_FOLD_CLEAR)
+
+            folds = []
+            for u in adj:
+                for v in adj[u]:
+                    if v in on_path or order.get(frozenset((u, v))) != 1 or self.mol[sid].in_ring[self.mol[sid].idx[v]] \
+                            and self.mol[sid].in_ring[self.mol[sid].idx[u]]:
+                        continue
+                    part = beyond(u, v)
+                    if len(part) > 1 and not part & on_path:
+                        folds.append((u, v, part))
+            for _ in range(len(folds)):
+                now, crowd = overhang(xy_sp), crowded(xy_sp)
+                best = None
+                for u, v, part in folds:
+                    p0, p1 = xy_sp[u], xy_sp[v]
+                    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                    d2 = dx * dx + dy * dy or 1.0
+                    trial = dict(xy_sp)
+                    for m in part:
+                        q = xy_sp[m]
+                        t = ((q[0] - p0[0]) * dx + (q[1] - p0[1]) * dy) / d2
+                        f = (p0[0] + t * dx, p0[1] + t * dy)
+                        trial[m] = (2 * f[0] - q[0], 2 * f[1] - q[1])
+                    gain = now - overhang(trial)
+                    if gain > 0.05 and crowded(trial) <= crowd and (best is None or gain > best[0]):
+                        best = (gain, trial)
+                if best is None:
+                    break
+                xy_sp.update(best[1])
+
+        def outward(anchor, end, side):
+            """The continuation bond takes the most outward seat of its atom (side -1: left, 1: right): a one-atom group
+            there (an F, a methyl, an O) changes seats with it, so the atom's bonds keep their directions."""
+            a = xy_sp[anchor]
+            nbrs = [g['atoms'][e['b' if e['a'] == m2i[anchor] else 'a']]['map'] for e in g['bonds'] if m2i[anchor] in (e['a'], e['b'])]
+            degree = lambda q: sum(1 for e in g['bonds'] if m2i[q] in (e['a'], e['b'])
+                                   and g['atoms'][e['b' if e['a'] == m2i[q] else 'a']]['map'] in xy_sp)
+            seats = [q for q in nbrs if q in xy_sp and (q == end or (degree(q) == 1 and q not in (lmp, rmp)))]
+            unit = lambda q: (lambda d: ((xy_sp[q][0] - a[0]) / d, (xy_sp[q][1] - a[1]) / d))(dist(xy_sp[q], a) or 1.0)
+            best = max(seats, key=lambda q: (round(side * unit(q)[0], 6), -abs(unit(q)[1])))
+            if best != end and side * unit(best)[0] > side * unit(end)[0] + 1e-6:
+                ue, ub = unit(end), unit(best)
+                xy_sp[best] = (a[0] + ue[0] * dist(xy_sp[best], a), a[1] + ue[1] * dist(xy_sp[best], a))
+                xy_sp[end] = (a[0] + ub[0], a[1] + ub[1])
+        if la == ra:
+            cross_single(la)
+        tidy_pendants(la, ra)
+        outward(la, lmp, -1)
+        outward(ra, rmp, 1)
+        x_l, x_la = xy_sp[lmp][0], xy_sp[la][0]
+        x_ra, x_r = xy_sp[ra][0], xy_sp[rmp][0]
+        interior = [mp for mp in xy_sp if mp not in (lmp, rmp)]
+        min_ix = min(xy_sp[mp][0] for mp in interior)
+        max_ix = max(xy_sp[mp][0] for mp in interior)
+        min_iy = min(xy_sp[mp][1] for mp in interior)
+        max_iy = max(xy_sp[mp][1] for mp in interior)
+        # Place left/right bracket bars crossing the continuation bonds while clearing interior atoms/labels.
+        def _ink(mp):
+            """(left, right) the bars keep clear of at atom mp: its label's box as drawn (H2N reaches left of the N)
+            POLY_LABEL_CLEAR apart, or the vertex."""
+            if _su.label_text(self.sp[sid], g['atoms'][m2i[mp]], xy_sp):
+                bx = self.label_box(sid, mp, xy_sp)
+                return bx[0] - POLY_LABEL_CLEAR, bx[2] + POLY_LABEL_CLEAR
+            return xy_sp[mp][0] - 0.23, xy_sp[mp][0] + 0.23
+        x1 = min([(x_l + x_la) / 2.0] + [_ink(mp)[0] for mp in interior])
+        x2 = max([(x_ra + x_r) / 2.0] + [_ink(mp)[1] for mp in interior])
+        if x1 > x2:
+            x1, x2 = x2, x1
+        # Solve bracket crossing + short outside segment s=0.38 ALONG the continuation bond.
+        # Only keep sloping continuation bonds when |ux| >= 0.6 (i.e. +-30 deg zig-zag); steep +-60/+-120 deg
+        # stubs off horizontal rings (Kevlar NH, PET/PBT/PESU/PPE O, PET/PBT/PTT/Kevlar C=O) snap cleanly horizontal.
+        def _vertical_carbonyl(anchor_mp, end_mp):
+            a_idx = m2i[anchor_mp]
+            e_idx = m2i[end_mp]
+            inc = [e for e in g['bonds'] if a_idx in (e['a'], e['b']) and e_idx not in (e['a'], e['b'])]
+            if len(inc) == 2:
+                for e in inc:
+                    if e['order'] == 2:
+                        o_idx = e['b'] if e['a'] == a_idx else e['a']
+                        o_mp = g['atoms'][o_idx]['map']
+                        if sum(o_idx in (x['a'], x['b']) for x in g['bonds']) == 1:
+                            sign_y = -1.0 if xy_sp[o_mp][1] <= xy_sp[anchor_mp][1] else 1.0
+                            xy_sp[o_mp] = (xy_sp[anchor_mp][0], xy_sp[anchor_mp][1] + sign_y)
+    
+        def spread(anchor, end, at):
+            """Degrees between the continuation bond anchor-end (end at `at`) and the nearest other bond of the anchor."""
+            a = xy_sp[anchor]
+            others = [xy_sp[q] for q in (g['atoms'][e['b' if e['a'] == m2i[anchor] else 'a']]['map'] for e in g['bonds']
+                                          if m2i[anchor] in (e['a'], e['b']) and m2i[end] not in (e['a'], e['b'])) if q in xy_sp]
+            return min([adiff(ang(at[0] - a[0], at[1] - a[1]), ang(q[0] - a[0], q[1] - a[1])) for q in others] or [180.0])
+
+        def free_end(anchor, end, bar, side, before):
+            """A fitted end on another bond of its atom (a level end over a methyl drawn level) goes back, the carbonyl O
+            turned with it too, and takes the direction on the 30-degree lattice, outward, at least POLY_SPREAD from the
+            atom's other bonds, that crosses the bar soonest."""
+            if spread(anchor, end, xy_sp[end]) >= POLY_SPREAD:
+                return
+            fitted = dict(xy_sp)
+            xy_sp.update(before)
+            a = xy_sp[anchor]
+            best = None
+            for deg in range(0, 360, 30):
+                ux, uy = vec(deg)
+                if side * ux < 0.5:
+                    continue
+                t_end = max(1.0, (bar - a[0]) / ux + 0.38)
+                at = (a[0] + ux * t_end, a[1] + uy * t_end)
+                if spread(anchor, end, at) >= POLY_SPREAD and (best is None or t_end < best[0]):
+                    best = (t_end, at)
+            if best is None:
+                xy_sp.update(fitted)
+            else:
+                xy_sp[end] = best[1]
+
+        before = dict(xy_sp)
+        v_l = (xy_sp[lmp][0] - xy_sp[la][0], xy_sp[lmp][1] - xy_sp[la][1])
+        len_l = math.hypot(*v_l) or 1.0
+        ux_l, uy_l = v_l[0] / len_l, v_l[1] / len_l
+        if x_l > x1 - 0.25 or -ux_l < 0.6 or (-ux_l >= 0.6 and (x_la - x1) / (-ux_l) + 0.38 > len_l):
+            t_cross_l = (x_la - x1) / (-ux_l) if -ux_l >= 0.6 else 99.0
+            t_end_l = max(1.0, t_cross_l + 0.38)
+            if -ux_l >= 0.6 and t_end_l <= 2.1:
+                new_l = (xy_sp[la][0] + ux_l * t_end_l, xy_sp[la][1] + uy_l * t_end_l)
+            else:
+                new_l = (min(x_l, x1 - 0.38), xy_sp[la][1])
+                _vertical_carbonyl(la, lmp)
+            xy_sp[lmp] = new_l
+        free_end(la, lmp, x1, -1, before)
+        before = dict(xy_sp)
+        v_r = (xy_sp[rmp][0] - xy_sp[ra][0], xy_sp[rmp][1] - xy_sp[ra][1])
+        len_r = math.hypot(*v_r) or 1.0
+        ux_r, uy_r = v_r[0] / len_r, v_r[1] / len_r
+        if x_r < x2 + 0.25 or ux_r < 0.6 or (ux_r >= 0.6 and (x2 - x_ra) / ux_r + 0.38 > len_r):
+            t_cross_r = (x2 - x_ra) / ux_r if ux_r >= 0.6 else 99.0
+            t_end_r = max(1.0, t_cross_r + 0.38)
+            if ux_r >= 0.6 and t_end_r <= 2.2:
+                new_r = (xy_sp[ra][0] + ux_r * t_end_r, xy_sp[ra][1] + uy_r * t_end_r)
+            else:
+                new_r = (max(x_r, x2 + 0.38), xy_sp[ra][1])
+                _vertical_carbonyl(ra, rmp)
+            xy_sp[rmp] = new_r
+        free_end(ra, rmp, x2, 1, before)
+        pad_y = max(float(b.get('pad', 0.45)), 0.62)
+        rmp_bot = 0.78 if poly.get('end_style') == 'cut' else (0.55 if xy_sp[rmp][1] > xy_sp[ra][1] + 0.05 else 0.35)
+        y1 = min(min_iy - pad_y, xy_sp[lmp][1] - 0.35, xy_sp[rmp][1] - 0.35)
+        y2 = max(max_iy + pad_y, xy_sp[lmp][1] + 0.35, xy_sp[rmp][1] + rmp_bot)
+        return (x1, y1, x2, y2)
+
     def arrange(self):
         spec = self.spec
         bpt = self.style['bond_length_pt']
@@ -3683,6 +3932,7 @@ class Layout(object):
                 p['plus'] = list(p.get('plus', [])) + [[a, b]]
             self.plus_room(p)
             self.name_room(p)
+            self.poly_frames[p['id']] = {bi: self.polymer_frame(b) for bi, b in enumerate(p['boxes']) if b.get('polymer')}
             sids = ['%s.%s' % (p['id'], k) for k in p['species']]
             box = self.bbox(sids) if sids else (0.0, -0.5, 2.0, 0.5)
             ptexts[p['id']] = self.place_texts(p['id'])
@@ -3706,18 +3956,20 @@ class Layout(object):
             for b in low:
                 box = (box[0], box[1], box[2], max(box[3], b[3] + desc))
             pboxes[p['id']] = box
-            for frame in p['boxes']:
+            for fi, frame in enumerate(p['boxes']):
                 if frame.get('ts'):
                     bx = self.bbox(['%s.%s' % (p['id'], k) for k in frame['species']])
                     # Reserve room for brackets and the upper-right double dagger.
                     box = (min(box[0], bx[0] - .4), min(box[1], bx[1] - 1.0),
                            max(box[2], bx[2] + 1.0), max(box[3], bx[3] + .4))
                 elif frame.get('polymer'):
-                    import specutil as _su
-                    bx = self.bbox(['%s.%s' % (p['id'], k) for k in frame['species']])
-                    sub_w = text_width(_su.plain_text(frame['polymer']['subscript']), size * 0.85, bpt)
-                    box = (min(box[0], bx[0] - .25), min(box[1], bx[1] - .55),
-                           max(box[2], bx[2] + .35 + sub_w), max(box[3], bx[3] + .65))
+                    # the brackets, and the subscript to the right of the lower end of the right bar (octet_draw.py: its
+                    # capitals' middle 0.05 below that end, at 0.85 of the label size), its descenders included
+                    x1, y1, x2, y2 = self.poly_frames[p['id']][fi]
+                    sub = _plain(frame['polymer']['subscript'])
+                    sub_pt = size * 0.85
+                    low = y2 + 0.05 + CAP * sub_pt / bpt / 2.0 + (DESCENT * sub_pt / bpt if re.search('[gjpqy]', sub) else 0.0)
+                    box = (min(box[0], x1), min(box[1], y1), max(box[2], x2 + 0.30 + text_width(sub, sub_pt, bpt)), max(box[3], low))
             pboxes[p['id']] = box
         # reaction arrows: length per row = longest label + margins (at least ARROW_MIN)
         arrows = spec['reaction_arrows']
@@ -3910,93 +4162,12 @@ class Layout(object):
             texts = [{'text': t['text'], 'x': t['x'] + ox, 'y': t['y'] + oy, 'size': t['size'], 'align': t['align'],
                       **({'near': t['near']} if t.get('near') else {})} for t in ptexts[pid]]
             boxes = []
-            for b in p['boxes']:
+            for bi, b in enumerate(p['boxes']):
                 sids = ['%s.%s' % (pid, k) for k in b['species']]
                 if b.get('polymer'):
-                    poly = b['polymer']
-                    sid = poly['sid']
-                    xy_sp = self.xy[sid]
-                    g = self.sp[sid]['graph']
-                    m2i = self.sp[sid]['map_to_index']
-                    lmp, rmp = poly['left'], poly['right']
-                    def _nbr_map(mp):
-                        idx = m2i[mp]
-                        for e in g['bonds']:
-                            if e['a'] == idx:
-                                return g['atoms'][e['b']]['map']
-                            if e['b'] == idx:
-                                return g['atoms'][e['a']]['map']
-                    la, ra = _nbr_map(lmp), _nbr_map(rmp)
-                    x_l, x_la = xy_sp[lmp][0], xy_sp[la][0]
-                    x_ra, x_r = xy_sp[ra][0], xy_sp[rmp][0]
-                    interior = [mp for mp in xy_sp if mp not in (lmp, rmp)]
-                    min_ix = min(xy_sp[mp][0] for mp in interior)
-                    max_ix = max(xy_sp[mp][0] for mp in interior)
-                    min_iy = min(xy_sp[mp][1] for mp in interior)
-                    max_iy = max(xy_sp[mp][1] for mp in interior)
-                    # Place left/right bracket bars crossing the continuation bonds while clearing interior atoms/labels.
-                    import specutil as _su
-                    def _atom_hw(mp):
-                        lbl = _su.label_text(self.sp[sid], g['atoms'][m2i[mp]], xy_sp) or ''
-                        return label_width(lbl, size, bpt) / 2.0 + 0.20 if lbl else 0.15
-                    hw_la, hw_ra = _atom_hw(la), _atom_hw(ra)
-                    min_ink_x = min(xy_sp[mp][0] - _atom_hw(mp) for mp in interior)
-                    max_ink_x = max(xy_sp[mp][0] + _atom_hw(mp) for mp in interior)
-                    x1 = min((x_l + x_la) / 2.0, x_la - hw_la, min_ink_x - 0.08)
-                    x2 = max((x_ra + x_r) / 2.0, x_ra + hw_ra, max_ink_x + 0.08)
-                    if x1 > x2:
-                        x1, x2 = x2, x1
-                    # Solve bracket crossing + short outside segment s=0.38 ALONG the continuation bond.
-                    # Only keep sloping continuation bonds when |ux| >= 0.6 (i.e. +-30 deg zig-zag); steep +-60/+-120 deg
-                    # stubs off horizontal rings (Kevlar NH, PET/PBT/PESU/PPE O, PET/PBT/PTT/Kevlar C=O) snap cleanly horizontal.
-                    def _vertical_carbonyl(anchor_mp, end_mp):
-                        a_idx = m2i[anchor_mp]
-                        e_idx = m2i[end_mp]
-                        inc = [e for e in g['bonds'] if a_idx in (e['a'], e['b']) and e_idx not in (e['a'], e['b'])]
-                        if len(inc) == 2:
-                            for e in inc:
-                                if e['order'] == 2:
-                                    o_idx = e['b'] if e['a'] == a_idx else e['a']
-                                    o_mp = g['atoms'][o_idx]['map']
-                                    if sum(o_idx in (x['a'], x['b']) for x in g['bonds']) == 1:
-                                        sign_y = -1.0 if xy_sp[o_mp][1] <= xy_sp[anchor_mp][1] else 1.0
-                                        xy_sp[o_mp] = (xy_sp[anchor_mp][0], xy_sp[anchor_mp][1] + sign_y)
-                                        xy_out[sid][o_mp] = (xy_sp[o_mp][0] + ox, xy_sp[o_mp][1] + oy)
-
-                    v_l = (xy_sp[lmp][0] - xy_sp[la][0], xy_sp[lmp][1] - xy_sp[la][1])
-                    len_l = math.hypot(*v_l) or 1.0
-                    ux_l, uy_l = v_l[0] / len_l, v_l[1] / len_l
-                    if x_l > x1 - 0.25 or -ux_l < 0.6 or (-ux_l >= 0.6 and (x_la - x1) / (-ux_l) + 0.38 > len_l):
-                        t_cross_l = (x_la - x1) / (-ux_l) if -ux_l >= 0.6 else 99.0
-                        t_end_l = max(1.0, t_cross_l + 0.38)
-                        if -ux_l >= 0.6 and t_end_l <= 2.1:
-                            new_l = (xy_sp[la][0] + ux_l * t_end_l, xy_sp[la][1] + uy_l * t_end_l)
-                        else:
-                            new_l = (min(x_l, x1 - 0.38), xy_sp[la][1])
-                            _vertical_carbonyl(la, lmp)
-                        xy_sp[lmp] = new_l
-                        xy_out[sid][lmp] = (new_l[0] + ox, new_l[1] + oy)
-                    v_r = (xy_sp[rmp][0] - xy_sp[ra][0], xy_sp[rmp][1] - xy_sp[ra][1])
-                    len_r = math.hypot(*v_r) or 1.0
-                    ux_r, uy_r = v_r[0] / len_r, v_r[1] / len_r
-                    if x_r < x2 + 0.25 or ux_r < 0.6 or (ux_r >= 0.6 and (x2 - x_ra) / ux_r + 0.38 > len_r):
-                        t_cross_r = (x2 - x_ra) / ux_r if ux_r >= 0.6 else 99.0
-                        t_end_r = max(1.0, t_cross_r + 0.38)
-                        if ux_r >= 0.6 and t_end_r <= 2.2:
-                            new_r = (xy_sp[ra][0] + ux_r * t_end_r, xy_sp[ra][1] + uy_r * t_end_r)
-                        else:
-                            new_r = (max(x_r, x2 + 0.38), xy_sp[ra][1])
-                            _vertical_carbonyl(ra, rmp)
-                        xy_sp[rmp] = new_r
-                        xy_out[sid][rmp] = (new_r[0] + ox, new_r[1] + oy)
-                    pad_y = max(float(b.get('pad', 0.45)), 0.62)
-                    rmp_bot = 0.78 if poly.get('end_style') == 'cut' else (0.55 if xy_sp[rmp][1] > xy_sp[ra][1] + 0.05 else 0.35)
-                    y1 = min(min_iy - pad_y, xy_sp[lmp][1] - 0.35, xy_sp[rmp][1] - 0.35)
-                    y2 = max(max_iy + pad_y, xy_sp[lmp][1] + 0.35, xy_sp[rmp][1] + rmp_bot)
-                    boxes.append({'x1': x1 + ox, 'y1': y1 + oy,
-                                  'x2': x2 + ox, 'y2': y2 + oy,
-                                  'kind': 'brackets',
-                                  'polymer': dict(poly, atoms=sids)})
+                    x1, y1, x2, y2 = self.poly_frames[pid][bi]
+                    boxes.append({'x1': x1 + ox, 'y1': y1 + oy, 'x2': x2 + ox, 'y2': y2 + oy, 'kind': 'brackets',
+                                  'polymer': dict(b['polymer'], atoms=sids)})
                 else:
                     bx = self.bbox(sids)
                     boxes.append({'x1': bx[0] + ox - b['pad'], 'y1': bx[1] + oy - b['pad'], 'x2': bx[2] + ox + b['pad'], 'y2': bx[3] + oy + b['pad'], 'kind': b.get('kind', 'box'),
