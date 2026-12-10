@@ -37,7 +37,7 @@ python draw_figure.py A.json B.json C.json --out DIR --versions   # a layout rev
 |---|---|
 | resolve | `.state.json` → `resolved`: fully positioned layout ([`resolved/1`](#the-resolved-figure-resolved1)) |
 | draw | `figure.cdxml` (for ChemDraw), `figure.svg`, `figure.png` (600 dpi at true size, on white), `figure_small.png` (150 dpi); `.state.json` → `report` (drawing measurements), `reload` (reloaded Octet and CDXML data) |
-| check | `.state.json` → `checks`, `summary` (a list of lines): check results, backend problems, layout notes, stage timings, true dimensions, and whether the figure fits a single (3.25 in) or double (7 in) ACS column |
+| check | `.state.json` → `checks`, `summary` (a list of lines): check results, the failed checks and their findings at the first drawing before any automatic fix (`checks.first_drawing`), backend problems, layout notes, stage timings, true dimensions, and whether the figure fits a single (3.25 in) or double (7 in) ACS column |
 
 Each run overwrites only managed output files in `DIR`. When a check fails, the pipeline first tries bounded adjustments ([automatic retries](#automatic-retries)). Given the same browser and fonts on a single machine, identical inputs produce byte-identical files.
 

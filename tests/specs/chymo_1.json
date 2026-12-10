@@ -324,12 +324,8 @@
       "texts": [
         {
           "text": "Oxyanion hole (backbone NH)",
-          "xy": [
-            -1.5,
-            -8.5
-          ],
-          "size": 9,
-          "align": "center"
+          "near": "acyl:3",
+          "size": 9
         },
         {
           "text": "Ser195",

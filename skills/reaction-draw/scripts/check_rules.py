@@ -3555,7 +3555,7 @@ def repair_hints(f, name, findings):
                     places.append('panel %s, arrow %s' % (panel['id'], arrow['id']))
                     named += arrow['from']['refs'] + arrow['to']['refs']
             for i, text in enumerate(panel.get('texts', [])):
-                if repr(text['text']) in finding:
+                if repr(text['text'].replace('\n', '')) in finding:     # a drawn text reads its lines run together
                     places.append('panel %s, texts[%d]' % (panel['id'], i))
             title = panel.get('title')
             if title and repr(title['text']) in finding:

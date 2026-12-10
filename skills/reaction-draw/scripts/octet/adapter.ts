@@ -225,6 +225,50 @@ function fontCheck(ctx: Ctx) {
 };
 const atomPxOf = (mol: any): Pt[] => mol.atoms.map((a: any) => [a.location[0] * L, -a.location[1] * L] as Pt);
 const fittedArrows = (mol: any, ctx: Ctx) => fitArrows(mol, L, (c: any) => Math.max(...c.text.split('\n').map((t: string, j: number) => ctx.capWidth(t, c, j))), ctx.pt);
+// The drawn shapes of an arrow.  Octet runs the shaft of a half head (a fishhook) on to the tip and lays the barb beside
+// it, so the head reads as sitting on the line, and it shrinks the head of a short unbent arrow to its length, so the
+// heads of one figure differ in size.  Here every half head has one size (FISHHOOK_HEAD, in line widths, three quarters
+// of Octet's curved-arrow head so that a short hook still shows its curve), pointing along the chord of its own length
+// as Octet's does, and the shaft stops at its notch: the head takes over there at the full width of the line, narrowing
+// to the tip on one side, with the barb on the other (the side Octet puts it).
+const FISHHOOK_HEAD = {length: 6, centre: 5.25, width: 2};
+function drawnShapes(a: any, f: any, L: number): number[][][] {
+  const shapes = arrowShapes(a, f, L) as number[][][];
+  const half = (a.end ?? (a.kind === 'fishhook' ? 'left' : 'full'));
+  if (half !== 'left' && half !== 'right') return shapes;
+  const heads = shapes.filter((q) => q.length === 3);
+  if (heads.length !== 1) return shapes;
+  const path = (arrowPath(a, L) as number[][]).map((p) => [p[0], p[1]] as Pt);
+  if (path.length < 2) return shapes;
+  const hw = f.line / 2, H = FISHHOOK_HEAD.length * f.line, C = FISHHOOK_HEAD.centre * f.line, W = FISHHOOK_HEAD.width * f.line;
+  // the path shortened by `trim` at its end, and the point where it then ends
+  const cut = (pts: Pt[], trim: number): Pt[] => {
+    const out = [...pts];
+    for (let left = trim; left > 0 && out.length > 1; ) {
+      const q = out[out.length - 1], p = out[out.length - 2], d = dist(p, q);
+      if (d > left) { out[out.length - 1] = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d]; break; }
+      left -= d; out.pop();
+    }
+    return out;
+  };
+  const T = path[path.length - 1], back = cut(path, H).pop()!;
+  const dl = dist(back, T) || 1, u: Pt = [(T[0] - back[0]) / dl, (T[1] - back[1]) / dl], n: Pt = [-u[1], u[0]];
+  // the barb on the side Octet draws it
+  const ob = heads[0][1], sgn = ((ob[0] - T[0]) * n[0] + (ob[1] - T[1]) * n[1]) >= 0 ? 1 : -1;
+  const base: Pt = [T[0] - u[0] * H, T[1] - u[1] * H], notch: Pt = [T[0] - u[0] * C, T[1] - u[1] * C];
+  const shaft = cut(path, C);
+  const out: number[][][] = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  for (let k = 0; k + 1 < shaft.length; k++) {
+    const p = shaft[k], q = shaft[k + 1], d = dist(p, q);
+    if (d < 1e-9) continue;
+    const m: Pt = [-(q[1] - p[1]) / d * hw, (q[0] - p[0]) / d * hw];
+    out.push([[p[0] + m[0], p[1] + m[1]], [q[0] + m[0], q[1] + m[1]], [q[0] - m[0], q[1] - m[1]], [p[0] - m[0], p[1] - m[1]]]);
+  }
+  const end = shaft[shaft.length - 1];
+  out.push([T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W], [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw], [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]]);
+  return out;
+}
+
 const placed = (mol: any, d: any, ctx: Ctx, arrows: any[]) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 // Captions that are obstacles while things are placed: not the atom numbers (placed last) and not the titles that are
 // still waiting for their place (they sit at the origin until then).
@@ -382,6 +426,8 @@ function ownSymbol(mol: any, pcs: {text: string; box: Box; sign: boolean}[][], p
 // bond's axis is nearer and the end sits beside the middle part of that bond (20-80 % along it): then that bond.
 // `center` is the atom whose center is nearest.  The router keeps every end reading as what was asked; the report
 // gives this reading for each end.
+// of a bond's length: how far a bond end of an arrow stays inside the part of the bond that reads as the bond
+const BOND_END_EDGE = 0.03;
 function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
@@ -396,7 +442,7 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle = bond >= 0 && along > 0.2 && along < 0.8;
-  return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle};
+  return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle, along};
 }
 
 // the atoms on start's side of bond `cut` (hydrogen bonds do not join); null when the bond is in a ring
@@ -521,6 +567,8 @@ function stretchArrowBonds(mol: any, job: any) {
 // pt a circled charge is seated clear of other ink when it can be: check_rules.LETTER_CLEAR_PT keeps it this far from
 // another atom's letters and bonds
 const CHARGE_ROOM = 5;
+// pt a circle keeps from other ink (check_rules.CHARGE_CLEAR_PT)
+const CHARGE_CLEAR = 0.5;
 function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]; ms: number; seats?: {angle: number; cost: number}[]} {
   // only: list the open seats of that atom's ring (best first) without moving it, for seatWithNumbers
   const {f, measure, ratio} = ctx, t0 = now(), fixed = new Set<number>(job.fixedChargeAngles ?? []);
@@ -561,17 +609,21 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   const nbrDirs = (i: number) => mol.bonds.filter((b: any) => b.atoms.includes(i) && !b.atoms.some((j: number) => mol.atoms[j].hidden)).map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
   const chosen = new Map<number, Pt>();
   const reacting = new Set<number>((job.curved ?? []).filter((r: CurvedReq) => r.electrons !== 1 && r.src.kind === 'atom').map((r: CurvedReq) => r.src.atoms[0]));
-  // the letters of other molecules that no curved arrow reaches (residues held by hydrogen bonds, whose seats the later
-  // retries keep), apart from the atom's hydrogen-bond partners (check_rules.py species_gap: half a bond of white
-  // between two molecules)
+  // the letters and bonds of every other molecule, apart from the atom's hydrogen-bond partners: check_rules.py
+  // species_gap keeps half a bond of white between two molecules, whether or not a curved arrow joins them
   const speciesOf = (j: number) => String(job.refs?.[j] ?? '').replace(/:[^:]*$/, '');
   const partnersOf = (i: number) => new Set<number>(mol.bonds.filter((b: any) => b.type === HBOND && b.atoms.includes(i)).map((b: any) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]));
-  const reached = new Set<string>(((job.curved ?? []) as CurvedReq[]).flatMap((r) => [...r.src.atoms, ...r.snk.atoms]).map(speciesOf));
   const foreignRoom = (i: number, c: Pt, Rout: number) => {
     const mine = speciesOf(i), partners = partnersOf(i);
     let room = Infinity;
     if (!mine) return room;
-    pcs.forEach((list, j) => { if (j !== i && !partners.has(j) && speciesOf(j) && speciesOf(j) !== mine && !reached.has(speciesOf(j))) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
+    const other = (j: number) => j !== i && !partners.has(j) && !!speciesOf(j) && speciesOf(j) !== mine;
+    pcs.forEach((list, j) => { if (other(j)) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
+    for (const b of mol.bonds) if (b.type !== HBOND && other(b.atoms[0]) && other(b.atoms[1]) && !b.atoms.some((j: number) => mol.atoms[j].hidden))
+      room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
+    // the other molecules' lone-pair dots, which species_gap measures too
+    for (const e of base.electrons) if (e.key?.startsWith('pair') && other(e.atom))
+      room = Math.min(room, dist(c, e.at) - Rout - 0.28 * f.size * ratio(mol.atoms[e.atom]));
     return room;
   };
   const cost = (i: number, k: number) => {
@@ -632,7 +684,9 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   for (const g of (job.sameAtom ?? []) as number[][]) { const m = g.filter((i) => centers.has(i)); if (m.length > 1) { groups.push(m); m.forEach((i) => inGroup.add(i)); } }
   for (const i of todo) if (!inGroup.has(i)) groups.push([i]);
   const rows: any[] = [];
-  const minClear = job.options?.repairCharges ? 4 : 2;
+  // check_rules.py CHARGE_CLEAR_PT (0.5 pt) with 0.1 pt to spare: the saved drawing measures the ink a little apart from
+  // this page's field
+  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (CHARGE_CLEAR + 0.1) * ctx.pt);
   if (only !== undefined) {
     // the seats that keep the ring's rules (one ring's width from another atom's ring included)
     const seats = angles.map((deg, k) => ({k, deg, c: cost(only, k), at: centers.get(only)![k]}))
@@ -642,7 +696,9 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   }
   for (const g of groups) {
     let bestK = -1, best = Infinity;
-    angles.forEach((_, k) => { const cs = g.map((i) => cost(i, k)); if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return; const s = cs.reduce((t, c) => t + c.total, 0); if (s < best) { best = s; bestK = k; } });
+    // with no open seat, the seat that leaves the most of half a bond to the other molecules (species_gap), then the
+    // cheapest
+    angles.forEach((_, k) => { const cs = g.map((i) => cost(i, k)); if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return; const s = cs.reduce((t, c) => t + c.total + 1e4 * c.crowded, 0); if (s < best) { best = s; bestK = k; } });
     // the first open seat, diagonals first: upper right, upper left, lower right, lower left, then right, left, above,
     // below; other directions only when none is open
     const diagonals = [45, 135, 315, 225, 0, 180, 90, 270].map((a) => angles.indexOf(a));
@@ -739,7 +795,17 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
     for (let pairIndex = 0; pairIndex < count; pairIndex++) {
       const key = `pair${pairIndex}`;
       mol.atoms[i].pairs = pairIndex + 1;  // later pairs must not occupy unassigned seats
-      let best = Infinity, angle = 90, axialClear = false;
+      // A count written with the H (the 2 of H2N, H2O) is no atom, but a pair beside it stands near the H: it blocks
+      // its seats first.  When that leaves no clear seat (the pair would go left of the H, where it reads as the H's),
+      // the seats are weighed again with the count left out.
+      // A reacting pair seats again with the count left out also when the count leaves it more than 45 degrees off what
+      // it attacks: an open axial seat nearer the target (below the O of H2O) is taken.  settle.py lays the molecules out
+      // for that seat (_pairs_short), and check_rules.py lone_pair_geometry reads no count.  Within 45 degrees the seat
+      // stays, and with it the arrow's route.
+      const reacting = pairIndex === 0 && target;
+      let angle = 90, digit = false, firstClear = -Infinity;
+      for (const countBlocks of [true, false]) {
+      let best = Infinity, bestClear = -Infinity, axialClear = false, pick = 90, pickOpen = false;
       for (const deg of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
         if (deg % 90 && axialClear) continue;
         mol.atoms[i].angles = {...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg};
@@ -765,7 +831,11 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         // atom and than the other pieces of the atom's own label (the H of NH below the N).
         const ownGap = Math.min(...dots.map((dot) => symbol ? boxDist(dot, symbol) : dist(dot, px[i])));
         let otherGap = Infinity;
-        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('•')) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
+        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol && !q.text.includes('•')) {
+          const count = /^\d+$/.test(q.text);
+          digit ||= count;
+          if (countBlocks || !count) for (const dot of dots) otherGap = Math.min(otherGap, boxDist(dot, q.box));
+        }
         px.forEach((q, j) => { if (j !== i && !mol.atoms[j].hidden) { const b = ownSymbol(mol, pcs, px, j); for (const dot of dots) otherGap = Math.min(otherGap, b ? boxDist(dot, b) : dist(dot, q)); } });
         if (ownGap >= otherGap) clear = Math.min(clear, 0);
         // the drawn bonds (an H folded into the label is not drawn and takes no seat)
@@ -790,7 +860,11 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h: number) => angDiff(deg, h) < 70) ? 100 : 0;
         const score = Math.max(0, 1 - clear) * 1000 + Math.max(0, 35 - sep) * 30 + (deg % 90 ? 180 : 0) + (away ? 1000 : 0) + hooked
           + (pairIndex === 0 && target ? angDiff(deg, want) : -sep * 0.2);
-        if (score < best) { best = score; angle = deg; }
+        if (score < best) { best = score; pick = deg; bestClear = clear; pickOpen = !(deg % 90) && clear >= 1 && sep >= 35 && !away && !hooked; }
+      }
+      if (countBlocks) { angle = pick; firstClear = bestClear; }
+      else if (firstClear < 1 || (pickOpen && angDiff(angle, want) > 45 && angDiff(pick, want) < angDiff(angle, want))) angle = pick;
+      if (!digit || (firstClear >= 1 && !reacting)) break;
       }
       used.push(angle);
     }
@@ -958,10 +1032,10 @@ function alignFree(mol: any, ctx: Ctx, i: number): boolean {
   const runs = d.labels.filter((_: any, k: number) => d.labelAt[k] && d.labelAt[k][0] === p[0] && d.labelAt[k][1] === p[1]);
   return !runs.length || (runs.length === 1 && a.label.length === 1 && runs[0].text === a.label);
 }
-// How far the white between atom i's letters and the letters of other molecules falls short of half a bond
-// (check_rules.py species_gap), counting only molecules no curved arrow reaches (the later retries keep their seats) and
+// How far the white between atom i's letters and the letters of other molecules falls short of `need` (half a bond:
+// check_rules.py species_gap), counting only molecules no curved arrow reaches (the later retries keep their seats) and
 // leaving out the atom's hydrogen-bond partners.
-function foreignShort(mol: any, ctx: Ctx, job: any, i: number): number {
+function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = 0.5 * L): number {
   const speciesOf = (j: number) => String(job.refs?.[j] ?? '').replace(/:[^:]*$/, '');
   const mine = speciesOf(i);
   if (!mine) return 0;
@@ -973,7 +1047,7 @@ function foreignShort(mol: any, ctx: Ctx, job: any, i: number): number {
     const s = speciesOf(j);
     if (j !== i && !partners.has(j) && s && s !== mine && !reached.has(s)) for (const q of list) room = Math.min(room, boxGap(part.box, q.box));
   });
-  return Math.max(0, 0.5 * L - room);
+  return Math.max(0, need - room);
 }
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
@@ -1028,8 +1102,10 @@ function keepHydrogenSides(mol: any, ctx: Ctx, job: any) {
       if (mol.bonds.some((b: any) => b.atoms.includes(i) && b.type !== HBOND && !b.atoms.some((j: number) => mol.atoms[j].hidden)
         && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward
         || radicalSeat(mol, job, i) === toward) continue;
-      const saved = mol.atoms[i].align;
-      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1; });
+      // nor, within a bond, nearer the letters of another molecule than the side it leaves: the layout kept half a bond
+      // of white beside the side the label had, and bonds still grow after this step (lengthenLabelBonds, a squeezed ring)
+      const saved = mol.atoms[i].align, short = foreignShort(mol, ctx, job, i, L);
+      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short + 1e-6; });
       mol.atoms[i].align = fit ?? saved;
     }
   }
@@ -1264,7 +1340,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const j = end.atoms[0];
       return (r.kind !== 'atom' || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
     }
-    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) ? 600 : 0;
+    // a bond end keeps BOND_END_EDGE inside the middle that reads as the bond (0.2 to 0.8 of it): on the edge, the
+    // glyphs of another platform's font move it out and it reads as the atom
+    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < 0.2 + BOND_END_EDGE || r.along > 0.8 - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p: Pt): [number, number] => [p[0] / L, -p[1] / L];
   const radial = (n: number) => Array.from({length: n}, (_, k) => (2 * Math.PI * k) / n);
@@ -1290,6 +1368,14 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   const problems: string[] = [];
   const seatField = seats.length ? new Field(bounds, {boxes: seats.map((b) => pad(b, 2))}) : null;
   const requests: CurvedReq[] = [...(job.curved ?? [])];
+  // an arrow from an atom's electrons (its tail fixed beside the dots) goes before one whose head lands on that atom
+  // (free to come in from any side), so that head is routed around the tail
+  for (let j = 1; j < requests.length; j++) {
+    const b = requests[j];
+    if (b.src.kind !== 'atom') continue;
+    const i = requests.findIndex((a, k) => k < j && a.snk.kind === 'atom' && a.snk.atoms[0] === b.src.atoms[0]);
+    if (i >= 0) { requests.splice(j, 1); requests.splice(i, 0, b); }
+  }
   if (opts.reverseCurved) requests.reverse();
   // of the two fishhooks of one forming bond, the one from an unpaired-electron dot (short, little room) goes first and
   // the one from a bond (a free arc) meets its tip
@@ -2001,8 +2087,8 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     sorted.forEach((t, k) => { const next = k + 1 < sorted.length ? sorted[k + 1] : sorted[0] + 360, size = next - t || 360; gaps.push({mid: (t + size / 2) % 360, size}); });
     preps.push({rq, i, cap, sizePx, w, asc, ink, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k))});
   }
-  // the best place for one number, the other numbers' boxes given
-  const search = (P: any, others: Box[]) => {
+  // the best place for one number, the other numbers' boxes given; fine: on the repair grid (2.5 degrees, 0.0125 bonds)
+  const search = (P: any, others: Box[], fine = !!opts.repairNumbers) => {
     const {i, w, asc, ink, si, gaps, maxGap, r0, ownSet, sizePx} = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx] as Box)];
     let best: any = null;
@@ -2012,9 +2098,9 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
       return {cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: {fixed: true}};
     }
-    for (let deg = 0; deg < 360; deg += opts.repairNumbers ? 2.5 : 5) {
+    for (let deg = 0; deg < 360; deg += fine ? 2.5 : 5) {
     const ang = gaps.length ? Math.min(...gaps.map((g: any) => (angDiff(deg, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
-    for (let r = r0 - (opts.repairNumbers ? 0.4 : 0.25); r <= r0 + (opts.repairNumbers ? 0.9 : 0.6) + 1e-9; r += opts.repairNumbers ? 0.0125 : 0.025) {
+    for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
       const th = (deg * Math.PI) / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
       const adv: Box = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
       const rad = ((r - r0) / 0.15) ** 2 * 0.5;
@@ -2075,6 +2161,12 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     const sk = search(preps[k], rest), sj = search(preps[j], [...rest, sk.box]), sk2 = search(preps[k], [...rest, sj.box]);
     if (sk2.cost + sj.cost < state[k].cost + state[j].cost - 1) { state[k] = sk2; state[j] = sj; }
   }
+  // a number whose best place on the coarse grid breaks a rule searches the repair grid too, the others placed
+  if (!opts.repairNumbers) preps.forEach((P, k) => {
+    if (state[k].cost < 100) return;
+    const s = search(P, state.filter((_, j) => j !== k).map((x) => x.box), true);
+    if (s.cost < state[k].cost) state[k] = s;
+  });
   // seats for the arrow router: only places that keep every rule (a number without one must not bend arrows into loops)
   if (dry) return {rows: [], problems: [], seats: state.filter((s) => s.cost < 100).map((s) => s.box as Box), ms: now() - t0,
     stuck: preps.filter((_, k) => state[k].cost >= 100).map((P) => P.i as number), costs: state.map((s) => s.cost as number)};
@@ -2171,7 +2263,7 @@ function paint(mol: any, ctx: Ctx) {
   for (const [key, polys] of groups) { const [role, color] = key.split('|'); node('path', {d: toPath(polys), fill: color, id: id(role)}, g); }
   d.labels.forEach((l: any) => node('text', {x: l.x, y: l.y, transform: labelTurn(l), 'font-family': fontStack(l.font ?? style.labelFont), 'font-size': l.size, 'font-weight': l.bold ? 'bold' : undefined, 'font-style': l.italic ? 'italic' : undefined, fill: l.colour ?? '#000000'}, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a: any) => a.keyword === 'figure-arrow-groups').flatMap((a: any) => JSON.parse(a.content)).filter((a: any) => a.kind === 'delocalization').flatMap((a: any) => a.indices));
-  arrows.forEach((a: any, i: number) => node('path', {d: toPath(arrowShapes(a, f, L)), fill: a.colour ?? '#000000', id: delocalized.has(i) ? id('bond') : `role-arrow-${i}`}, g));
+  arrows.forEach((a: any, i: number) => node('path', {d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? '#000000', id: delocalized.has(i) ? id('bond') : `role-arrow-${i}`}, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c: any) => [c.id, c]));
   for (const c of caps) {

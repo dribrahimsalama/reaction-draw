@@ -37,6 +37,14 @@ CHUNK = 256             # rows scored per numpy pass
 GAP = 2000              # score per bond the white between two molecules falls short of SPECIES_GAP
 ARROW_BAND = 0.25       # a dotted line, or a third molecule's bond or label, this near (bonds) the chord of a curved
                         # arrow meets the arrow's bulge
+HEAD_BOND_FROM = 0.15   # the other bonds of an atom an arrow between molecules reaches block it from this far out (bonds)
+HEAD_BAND = 0.1         # ... when its arc runs this near (bonds): a head that comes in along one of them covers it
+# a charge of two or more on a labelled atom (the 2+ of a metal), written as text where Octet's signSpot puts it: up
+# right of the symbol, else up left, when 30 degrees or more off every bond, else out in the widest gap between them;
+# its size and offsets against the cap height (measured on metal_1: 8.1 x 5.0 pt beside a 6.95 pt Zn)
+SIGN_W, SIGN_H = 1.17, 0.72   # the sign's box (cap heights)
+SIGN_IN = 0.07                # how far it reaches back over the atom (cap heights)
+SIGN_OUT = 1.3                # from the atom to its middle in a gap (cap heights)
 REACH = 2.0             # reacting atoms farther apart than their contact distance plus this (bonds) leave their arrow
 REACH_W = 100           # no clear route: score per bond beyond it
 LABEL_CLEAR = 0.1       # a dotted line's drawn part closer than this to another atom's label: a contact (bonds);
@@ -54,6 +62,20 @@ REGROUPED = 7               # other candidates regrouped (_kick) before they are
 KICKS = 2                   # compound moves (_kick) taken per panel at most, each followed by the descent's rounds
 SEATS_TRIED = 3             # seats a hydrogen-bonded molecule starts from for other candidates, in a panel without reacting pairs
 ORBIT = range(60, 360, 60)  # turns (degrees) of a reacting molecule about its partner's end tried for other candidates
+CIRCLE_HALF = 0.26          # half the size (bonds) of a charge circle (7.4 pt across)
+CIRCLE_OFF = 0.3            # the circle's middle this far (bonds) outside the label box
+ORIENT_W = 4.0          # score of a molecule drawn mirrored against the same molecule in the nearest earlier panel,
+                        # or turned half round (a smaller turn in proportion): far under a crossing (100) or a bond
+                        # short of white (GAP), so it only chooses among places that are otherwise about as good
+SEAT_BOND_DEG = 35.0        # a seat this near (degrees) the direction of one of the atom's bonds is taken by the bond
+CORRIDOR_DEG = 75.0         # ... and this near the direction of a curved arrow's other end, by the arrow (adapter.ts)
+SEAT_LEAST_DEG = 26.0       # with no open seat, the drawing still keeps a circle this far from the atom's bonds
+PAIR_OFF = 0.14             # a reacting lone pair's two dots (adapter.ts placeLonePairs): their middle this far (bonds)
+                            # outside the label box,
+PAIR_DEPTH = 0.06           # ... their half extent (bonds) along the seat's direction (a dot's 0.9 pt radius),
+PAIR_SPAN = 0.19            # ... and across it (dots 3.8 pt apart)
+AXIAL = np.array([(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)])
+                            # the seats a circle can own: on a diagonal it stands too far from its letter (adapter.ts)
 PAIR_EXTRA = {}             # {frozenset of two species ids: bonds}: white these two molecules need beyond SPECIES_GAP,
                             # where the drawing found them closer than settle's estimate of their letters
                             # (draw_figure.retry_gap sets it)
@@ -102,9 +124,10 @@ def _arc(a, b, bend, steps=ARC_STEPS):
             + (4.0 * bend * t * (1.0 - t))[:, None] * n[..., None, :])
 
 
-def _arc_blocked(a, b, P, Q, B):
+def _arc_blocked(a, b, P, Q, B, W=None, WB=None):
     """For each row, the fewest bonds (P-Q, (R, E, 2)) and label boxes (B, (R, J, 4)) within ARROW_BAND of one arc
-    a -> b ((R, 2)) of ARC_BENDS: the ink a curved arrow between these ends cannot keep off."""
+    a -> b ((R, 2)) of ARC_BENDS: the ink a curved arrow between these ends cannot keep off. W (E,): each bond's own
+    band in place of ARROW_BAND; WB (J,): each box's."""
     # every arc lies in its chord's box grown by its bend x the chord: a bond or box farther than ARROW_BAND from the box
     # of all the rows' arcs counts in no row, and a row at 0 stays there (the same counts, fewer distances)
     grow = max(abs(x) for x in ARC_BENDS) * float(np.hypot(*(b - a).T).max()) + ARROW_BAND + 1e-6
@@ -112,10 +135,12 @@ def _arc_blocked(a, b, P, Q, B):
     if P is not None:
         out = (((P[..., 0] < lo[0]) & (Q[..., 0] < lo[0])) | ((P[..., 0] > hi[0]) & (Q[..., 0] > hi[0]))
                | ((P[..., 1] < lo[1]) & (Q[..., 1] < lo[1])) | ((P[..., 1] > hi[1]) & (Q[..., 1] > hi[1]))).all(axis=0)
-        P, Q = (P[:, ~out], Q[:, ~out]) if (~out).any() else (None, None)
+        W = np.full(P.shape[1], ARROW_BAND) if W is None else np.asarray(W, dtype=float)
+        P, Q, W = (P[:, ~out], Q[:, ~out], W[~out]) if (~out).any() else (None, None, None)
     if B is not None:
         out = ((B[..., 2] < lo[0]) | (B[..., 0] > hi[0]) | (B[..., 3] < lo[1]) | (B[..., 1] > hi[1])).all(axis=0)
-        B = B[:, ~out] if (~out).any() else None
+        WB = np.full(B.shape[1], ARROW_BAND) if WB is None else np.asarray(WB, dtype=float)
+        B, WB = (B[:, ~out], WB[~out]) if (~out).any() else (None, None)
     best = np.full(len(a), np.inf)
     if P is None and B is None:
         return np.zeros(len(a))
@@ -127,10 +152,10 @@ def _arc_blocked(a, b, P, Q, B):
         count = np.zeros(len(rows))
         if P is not None:
             d = np.min([_seg_seg(arc[:, k, None], arc[:, k + 1, None], P[rows], Q[rows]) for k in range(ARC_STEPS)], axis=0)
-            count += (d < ARROW_BAND).sum(axis=1)
+            count += (d < W).sum(axis=1)
         if B is not None:
             d = np.min([_seg_box(arc[:, k, None], arc[:, k + 1, None], B[rows]) for k in range(ARC_STEPS)], axis=0)
-            count += (d < ARROW_BAND).sum(axis=1)
+            count += (d < WB).sum(axis=1)
         best[rows] = np.minimum(best[rows], count)
     return best
 
@@ -173,6 +198,43 @@ class Panel(object):
             self.info[sid] = {'maps': maps, 'pos': {m: k for k, m in enumerate(maps)}, 'labeled': labeled,
                               'plain': [i for i in range(mol.n) if not mol.labeled(i)], 'bonds': bonds,
                               'side': np.array(side, dtype=float)}
+        # charge circles, which the drawing seats after settle (adapter.ts placeCharges) on an open seat (half a bond from
+        # the other molecules, clear of the atom's bonds and hydrogen bonds and of where its curved arrows go), else on
+        # the seat with the most of that white; the species_gap check measures them: (sid, map, half, off, refs of the
+        # other ends of the atom's curved arrows)
+        panel_spec = lay.panels[lay.pidx[pid]]
+        aims = {}
+        for ar in panel_spec['arrows']:
+            f = ar['from']
+            if f.get('atom2') is None and f['sid'] in sids:
+                aims[(f['sid'], f['atom'])] = [(r['sid'], m) for r in lr._ends(ar['to']) for m in (r['atom'], r.get('atom2'))
+                                               if m is not None and r['sid'] in sids]
+        for ar in panel_spec['arrows']:
+            t = ar['to']
+            if t.get('atom2') is None and t['sid'] in sids:
+                aims.setdefault((t['sid'], t['atom']), []).extend(
+                    (r['sid'], m) for r in lr._ends(ar['from']) for m in (r['atom'], r.get('atom2')) if m is not None and r['sid'] in sids)
+        # an atom whose lone pair a curved arrow starts from: the drawing seats those dots first, on the axial seat
+        # facing the arrow's other end, which the circle cannot take then
+        self.pair_aims = {(f['sid'], f['atom']): aims[(f['sid'], f['atom'])] for ar in panel_spec['arrows']
+                          for f in (ar['from'],) if f.get('atom2') is None and (f['sid'], f['atom']) in aims
+                          and ar.get('electrons', 2) == 2
+                          and any((r['sid'], r['atom']) == (f['sid'], f['atom']) for r in panel_spec['lone_pairs'])}
+        # the same atoms with the arrow's own far end only (adapter.ts pairSeat aims the dots at it): {(sid, map): refs}
+        self.pair_ends = {(f['sid'], f['atom']): [(r['sid'], m) for r in lr._ends(ar['to']) for m in (r['atom'], r.get('atom2'))
+                                                  if m is not None and r['sid'] in sids]
+                          for ar in panel_spec['arrows'] for f in (ar['from'],) if (f['sid'], f['atom']) in self.pair_aims}
+        circled = lay.spec.get('drawing', {}).get('charge_circles', True)
+        self.extras = []
+        for sid in sids:
+            mol = lay.mol[sid]
+            for i, a in enumerate(mol.atoms):
+                if circled and abs(a['charge']) == 1 and mol.labeled(i):
+                    self.extras.append((sid, mol.map[i], CIRCLE_HALF, CIRCLE_OFF, aims.get((sid, mol.map[i])) or None))
+        # the text signs of charges of two or more on labelled atoms with bonds: (sid, map, maps of its bonded atoms)
+        self.signs = [(sid, lay.mol[sid].map[i], [lay.mol[sid].map[j] for j in lay.mol[sid].adj[i]])
+                      for sid in sids for i, a in enumerate(lay.mol[sid].atoms)
+                      if abs(a['charge']) >= 2 and lay.mol[sid].labeled(i) and lay.mol[sid].adj[i]]
         self.hb = [(a['sid'], a['atom'], b['sid'], b['atom']) for a, b in lay.panels[lay.pidx[pid]]['hbonds']]
         self.hb_pairs = {frozenset(((sa, ma), (sb, mb))) for sa, ma, sb, mb in self.hb if sa != sb}
         # curved arrows as the chords between their ends: a dotted line across one is a crossing
@@ -181,12 +243,43 @@ class Panel(object):
             ends = []
             for e in (ar['from'], ar['to']):
                 ends.append([(r['sid'], m) for r in lr._ends(e) for m in (r['atom'], r.get('atom2')) if m is not None])
+            # a pair that makes a new bond to the atom it leaves: the head reaches the atom that receives it (adapter.ts
+            # routeArrows, "to-atom"), not the middle of the gap
+            if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
+                ends[1] = sorted(set(ends[1]) - set(ends[0]))
             self.chords.append(tuple(ends))
+        # molecules placed by the layout (not by hand) that stand in an earlier panel: (sid, maps of the atoms a reaction
+        # step left as they were, those atoms there centred (n, 2), whether the atoms lie almost on one line)
+        self.orient = []
+        self.use_orient = lay.orient and pid not in lay.orient_off
+        for sid in sids if self.use_orient else ():
+            ref = lay.earlier(sid)
+            if lay.sp[sid]['xy'] or ref is None:
+                continue
+            maps = [m for m in layout.skeleton_maps(lay.mol[sid], lay.mol[ref]) if m in lay.xy[ref]]
+            if len(maps) < 3:
+                continue
+            Q = np.array([lay.xy[ref][m] for m in maps], dtype=float)
+            Q -= Q.mean(axis=0)
+            sv = np.linalg.svd(Q, compute_uv=False)
+            self.orient.append((sid, maps, Q, sv[1] < 0.2 * sv[0]))
+        if self.orient:
+            lay.orient_used = True
         self._item_cache = {}
+        self.blocked = set()        # molecules joined by a curved arrow that every arc meets ink, where they stood last priced alone
+
+    def blocked_now(self):
+        """The molecules at the ends of the curved arrows between two molecules that no arc keeps clear of ink, where
+        the molecules stand."""
+        self.blocked = set()
+        self.score(self.sids, {s: self.geometry(s, [self.lay.xy[s]]) for s in self.sids}, np.zeros((1, len(self.sids)), dtype=int))
+        return set(self.blocked)
 
     def geometry(self, sid, places):
-        """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places."""
+        """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places, as the drawing page draws them
+        (Layout.expanded: two-label bonds it lengthens are lengthened)."""
         inf = self.info[sid]
+        places = [self.lay.expanded(sid, xy) for xy in places]
         P = np.array([[xy[m] for m in inf['maps']] for xy in places], dtype=float)
         B = np.array([[self.lay.label_box(sid, inf['maps'][i], xy) for i in inf['labeled']] for xy in places],
                      dtype=float).reshape(len(places), len(inf['labeled']), 4)
@@ -198,6 +291,32 @@ class Panel(object):
         out = np.zeros(len(rows))
         for start in range(0, len(rows), CHUNK):
             out[start:start + CHUNK] = self._score(present, geo, rows[start:start + CHUNK])
+        return out
+
+    def _sign_boxes(self, pts, refs):
+        """[(atom index, (R, 4) box)]: where each text sign of self.signs falls in each row (SIGN_W ...)."""
+        h, out = self.height, []
+        w, t = SIGN_W * h, SIGN_H * h
+        for sid, m, nbrs in self.signs:
+            if (sid, m) not in refs:
+                continue
+            X = pts[:, refs[(sid, m)]]
+            ang = np.stack([np.arctan2(*(pts[:, refs[(sid, n)]] - X)[:, ::-1].T) for n in nbrs if (sid, n) in refs], axis=1)
+            def clear(c):
+                v = np.arctan2(c[:, 1] - X[:, 1], c[:, 0] - X[:, 0])
+                d = np.abs((ang - v[:, None] + np.pi) % (2 * np.pi) - np.pi)
+                return (d >= np.radians(30)).all(axis=1)
+            up = X[:, 1] - 0.5 * h - t / 2
+            ur = np.stack([X[:, 0] - SIGN_IN * h + w / 2, up], axis=1)
+            ul = np.stack([X[:, 0] + SIGN_IN * h - w / 2, up], axis=1)
+            # the middle of the widest gap between the bonds (up right on a tie, as signSpot)
+            srt = np.sort(ang % (2 * np.pi), axis=1)
+            span = np.diff(np.concatenate([srt, srt[:, :1] + 2 * np.pi], axis=1), axis=1)
+            k = np.argmax(span - 1e-6 * np.abs(((srt + span / 2) + np.pi / 4 + np.pi) % (2 * np.pi) - np.pi), axis=1)
+            mid = srt[np.arange(len(X)), k] + span[np.arange(len(X)), k] / 2
+            gap = X + SIGN_OUT * h * np.stack([np.cos(mid), np.sin(mid)], axis=1)
+            c = np.where(clear(ur)[:, None], ur, np.where(clear(ul)[:, None], ul, gap))
+            out.append((refs[(sid, m)], np.concatenate([c - [w / 2, t / 2], c + [w / 2, t / 2]], axis=1)))
         return out
 
     def _score(self, present, geo, rows):
@@ -232,17 +351,53 @@ class Panel(object):
         total = np.zeros(R)
         short_sum = np.zeros(R)
         sp_atom = np.array(sp_atom, dtype=int)
+        signs = self._sign_boxes(pts, refs)
         for ends_from, ends_to in self.chords:
             if not all(r in refs for r in ends_from + ends_to):
                 continue
             own = [present.index(sid) for sid in {r[0] for r in ends_from + ends_to}]
             a = pts[:, [refs[r] for r in ends_from]].mean(axis=1)
             b = pts[:, [refs[r] for r in ends_to]].mean(axis=1)
-            e = np.nonzero(~np.isin(sp_atom[bonds[:, 0]], own))[0] if len(bonds) else []
-            j = np.nonzero(~np.isin(sp_atom[lab_atom], own))[0] if n_lab else []
-            if len(e) or len(j):
-                total += _arc_blocked(a, b, pts[:, bonds[e, 0]] if len(e) else None, pts[:, bonds[e, 1]] if len(e) else None,
-                                      boxes[:, j] if len(j) else None)
+            if len(own) > 1:
+                # an arrow between two molecules is blocked by their own ink too (the rest of the molecule its head
+                # reaches into, the partner's chain), all but its end atoms' letters and the bonds at its end atoms
+                mine = [refs[r] for r in ends_from + ends_to]
+                e = np.nonzero(~(np.isin(bonds[:, 0], mine) | np.isin(bonds[:, 1], mine)))[0] if len(bonds) else []
+                j = np.nonzero(~np.isin(lab_atom, mine))[0] if n_lab else []
+            else:
+                e = np.nonzero(~np.isin(sp_atom[bonds[:, 0]], own))[0] if len(bonds) else []
+                j = np.nonzero(~np.isin(sp_atom[lab_atom], own))[0] if n_lab else []
+            P = pts[:, bonds[e, 0]] if len(e) else None
+            Q = pts[:, bonds[e, 1]] if len(e) else None
+            W = np.full(len(e), ARROW_BAND) if len(e) else None
+            if len(own) > 1 and len(bonds):
+                # the other bonds of an atom the head reaches, from where its label stops hiding them (HEAD_BOND_FROM)
+                to = [refs[r] for r in ends_to]
+                mine = set(refs[r] for r in ends_from + ends_to)
+                near = [k for k in range(len(bonds)) if (bonds[k, 0] in to) != (bonds[k, 1] in to)
+                        and not (bonds[k, 0] in mine and bonds[k, 1] in mine)]
+                if near:
+                    o = np.where(np.isin(bonds[near, 0], to), bonds[near, 0], bonds[near, 1])
+                    f = np.where(np.isin(bonds[near, 0], to), bonds[near, 1], bonds[near, 0])
+                    po, pf = pts[:, o], pts[:, f]
+                    P2, Q2 = po + HEAD_BOND_FROM * (pf - po), pf
+                    P = P2 if P is None else np.concatenate([P, P2], axis=1)
+                    Q = Q2 if Q is None else np.concatenate([Q, Q2], axis=1)
+                    W2 = np.full(len(near), HEAD_BAND)
+                    W = W2 if W is None else np.concatenate([W, W2])
+            B = boxes[:, j] if len(j) else None
+            WB = np.full(len(j), ARROW_BAND) if len(j) else None
+            # the text sign of the atom the head reaches: the head comes in clear of it as of the atom's bonds
+            mine_s = [sb for r, sb in signs if r in [refs[x] for x in ends_to]]
+            if mine_s:
+                S = np.stack(mine_s, axis=1)
+                B = S if B is None else np.concatenate([B, S], axis=1)
+                WB = np.full(S.shape[1], HEAD_BAND) if WB is None else np.concatenate([WB, np.full(S.shape[1], HEAD_BAND)])
+            if P is not None or B is not None:
+                got = _arc_blocked(a, b, P, Q, B, W, WB)
+                total += got
+                if R == 1 and len(own) > 1 and got[0] > 0:
+                    self.blocked |= {r[0] for r in ends_from + ends_to}
         if lines:
             la = np.array([l[0] for l in lines]); lb = np.array([l[1] for l in lines])
             p, q = pts[:, la], pts[:, lb]                                  # (R, H, 2)
@@ -318,6 +473,23 @@ class Panel(object):
             total = 100.0 * total
         # white short of half a bond between two molecules
         total += GAP * self._gap(present, pts, boxes)
+        # drawn turned or mirrored against the same molecule in an earlier panel
+        if self.use_orient:
+            for sid, maps, Q, flat in self.orient:
+                if sid not in present:
+                    continue
+                P = pts[:, [refs[(sid, m)] for m in maps]]
+                P = P - P.mean(axis=1)[:, None]
+                fits = []
+                for f in ((1.0,) if flat else (1.0, -1.0)):
+                    a = (P[..., 0] * Q[:, 0] + f * P[..., 1] * Q[:, 1]).sum(axis=1)
+                    b = (P[..., 0] * Q[:, 1] - f * P[..., 1] * Q[:, 0]).sum(axis=1)
+                    fits.append((np.hypot(a, b), np.abs(np.arctan2(b, a)) / math.pi, f < 0))
+                if len(fits) == 1:
+                    total += ORIENT_W * fits[0][1]
+                else:
+                    mirrored = fits[1][0] > fits[0][0] + 1e-9
+                    total += ORIENT_W * np.where(mirrored, 1.0, fits[0][1])
         # reacting atoms out of reach of each other
         for sa, ea, sb, eb, lim in self.reach:
             if sa in present and sb in present:
@@ -375,14 +547,170 @@ class Panel(object):
         if key not in self._item_cache:
             items = self._items(present)
             arrays = [tuple(np.array([r[k] for r in rows]) for k in range(4)) for rows in items]
+            atoms = [[r[4] for r in rows] for rows in items]
             exempts = {}
             for x in range(len(items)):
                 for y in range(x + 1, len(items)):
                     m = np.array([[u is not None and v is not None and frozenset((u, v)) in self.hb_pairs
-                                   for _, _, _, _, v in items[y]] for _, _, _, _, u in items[x]], dtype=bool)
+                                   for v in atoms[y]] for u in atoms[x]], dtype=bool)
                     exempts[(x, y)] = m if m.any() else None
-            self._item_cache[key] = (arrays, exempts)
+            self._item_cache[key] = (arrays, exempts, atoms)
         return self._item_cache[key]
+
+    def _extra_index(self, present):
+        """Per extra of present's molecules: (molecule k, atom index, label index or -1, neighbor indices, target
+        indices or None, half, off, sid, map), with the indices into the score's pts and boxes."""
+        key = ('extras',) + tuple(present)
+        if key not in self._item_cache:
+            refs, labs, n_at, n_lab = {}, {}, 0, 0
+            for sid in present:
+                inf = self.info[sid]
+                for j, m in enumerate(inf['maps']):
+                    refs[(sid, m)] = n_at + j
+                for j, i in enumerate(inf['labeled']):
+                    labs[(sid, inf['maps'][i])] = n_lab + j
+                n_at += len(inf['maps'])
+                n_lab += len(inf['labeled'])
+            out = []
+            for sid, m, half, off, target in self.extras:
+                if sid not in present:
+                    continue
+                mol = self.lay.mol[sid]
+                nb = [refs[(sid, mol.map[j])] for j in mol.adj[mol.idx[m]]]
+                tg = [refs[t] for t in target if t in refs and t != (sid, m)] if target else None
+                # a hydrogen bond's dotted line takes its side like a bond, and more firmly: the drawing may straighten it
+                hbl = [refs[(o, mo)] for sa, ma, o, mo in self.hb if (sa, ma) == (sid, m) and (o, mo) in refs] \
+                    + [refs[(sa, ma)] for sa, ma, o, mo in self.hb if (o, mo) == (sid, m) and (sa, ma) in refs]
+                nb = [(j, SEAT_LEAST_DEG) for j in nb] + [(j, SEAT_BOND_DEG) for j in hbl]
+                pair = [refs[t] for t in self.pair_aims.get((sid, m), ()) if t in refs and t != (sid, m)]
+                out.append((present.index(sid), refs[(sid, m)], labs.get((sid, m), -1), nb, tg or None, half, off, sid, m,
+                            pair or None))
+            self._item_cache[key] = out
+        return self._item_cache[key]
+
+    def _extras_short(self, present, pts, boxes, shapes, atoms):
+        """For each charge circle, how far its best open seat falls short of SPECIES_GAP from the other molecules' ink
+        (bonds), summed: the drawing takes a seat that keeps that white when one is open (adapter.ts placeCharges), so
+        only an atom with none costs.  A seat within SEAT_BOND_DEG of one of the atom's bonds or CORRIDOR_DEG of a curved
+        arrow's other end is not open.  The ends of a hydrogen bond are exempt as in _gap."""
+        R, g = len(pts), layout.SPECIES_GAP
+        out = np.zeros(R)
+        for k, atom, lab, nb, tg, half, off, sid, m, pair in self._extra_index(present):
+            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
+            if not others:
+                continue
+            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
+            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
+                              for x in others for v in atoms[x]], dtype=bool)
+            if not free.any():
+                continue
+            O = O[:, free]
+            dirs = AXIAL                                                                   # (S, 2)
+            p = pts[:, atom]
+            ok = np.ones((R, len(dirs)), dtype=bool)
+            least = np.ones((R, len(dirs)), dtype=bool)
+            for j, least_deg in nb:                                                        # own bonds block their side
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(SEAT_BOND_DEG))
+                least &= (v @ dirs.T) < math.cos(math.radians(least_deg))
+            if pair:                                                                       # the reacting pair's seat
+                v = pts[:, pair].mean(axis=1) - p
+                free_seat = np.where(ok, v @ dirs.T, -np.inf)
+                taken = np.zeros_like(ok)
+                taken[np.arange(R), free_seat.argmax(axis=1)] = True
+                ok &= ~taken
+                least &= ~taken
+            for j in (tg or ()):                                                           # an arrow's way
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(CORRIDOR_DEG))
+            if lab >= 0:
+                b = boxes[:, lab]
+                c = (b[:, :2] + b[:, 2:]) / 2
+                hw, hh = (b[:, 2] - b[:, 0]) / 2, (b[:, 3] - b[:, 1]) / 2
+                with np.errstate(divide='ignore'):
+                    edge = np.minimum(np.where(np.abs(dirs[:, 0]) > 1e-9, hw[:, None] / np.abs(dirs[:, 0]), np.inf),
+                                      np.where(np.abs(dirs[:, 1]) > 1e-9, hh[:, None] / np.abs(dirs[:, 1]), np.inf))
+            else:
+                c, edge = p, np.zeros((R, len(dirs)))
+            mid = c[:, None] + dirs[None] * (edge + off + half)[..., None]                 # (R, S, 2)
+            seat = np.concatenate((mid - half, mid + half), axis=2)
+            d = lr._box_gaps(seat[:, :, None], O[:, None]).min(axis=2)                     # (R, S)
+            short = np.maximum(0.0, g - d)
+            open_ = (ok & (short <= 1e-9)).any(axis=1)
+            fallback = np.where(least, short, np.inf).min(axis=1)
+            out += np.where(open_ | ~np.isfinite(fallback), 0.0, fallback)
+        return out
+
+    def _pair_index(self, present):
+        """Per reacting lone pair of present's molecules: (molecule k, atom index, label index or -1, neighbor indices,
+        target indices, sid, map), with the indices into the score's pts and boxes."""
+        key = ('pairs',) + tuple(present)
+        if key not in self._item_cache:
+            refs, labs, n_at, n_lab = {}, {}, 0, 0
+            for sid in present:
+                inf = self.info[sid]
+                for j, m in enumerate(inf['maps']):
+                    refs[(sid, m)] = n_at + j
+                for j, i in enumerate(inf['labeled']):
+                    labs[(sid, inf['maps'][i])] = n_lab + j
+                n_at += len(inf['maps'])
+                n_lab += len(inf['labeled'])
+            out = []
+            for (sid, m), ends in self.pair_ends.items():
+                tg = [refs[t] for t in ends if t in refs and t != (sid, m)]
+                if sid not in present or not tg:
+                    continue
+                mol = self.lay.mol[sid]
+                nb = [refs[(sid, mol.map[j])] for j in mol.adj[mol.idx[m]]]
+                out.append((present.index(sid), refs[(sid, m)], labs.get((sid, m), -1), nb, tg, sid, m))
+            self._item_cache[key] = out
+        return self._item_cache[key]
+
+    def _pairs_short(self, present, pts, boxes, shapes, atoms):
+        """For each reacting lone pair, how far its two dots fall short of SPECIES_GAP from the other molecules' ink
+        (bonds), summed.  The drawing seats them (adapter.ts pairSeat) on the axial seat nearest the arrow's far end
+        among those SEAT_BOND_DEG or more from the atom's bonds and within 90 degrees of that end; the dots have no other
+        seat, so their shortfall always counts.  The ends of a hydrogen bond are exempt as in _gap."""
+        R, g = len(pts), layout.SPECIES_GAP
+        out = np.zeros(R)
+        for k, atom, lab, nb, tg, sid, m in self._pair_index(present):
+            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
+            if not others:
+                continue
+            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
+            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
+                              for x in others for v in atoms[x]], dtype=bool)
+            if not free.any():
+                continue
+            O = O[:, free]
+            dirs, p = AXIAL, pts[:, atom]
+            ok = np.ones((R, len(dirs)), dtype=bool)
+            for j in nb:
+                v = pts[:, j] - p
+                v = v / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-9)[:, None]
+                ok &= (v @ dirs.T) < math.cos(math.radians(SEAT_BOND_DEG))
+            toward = (pts[:, tg].mean(axis=1) - p) @ dirs.T                               # (R, S)
+            ok &= toward >= -1e-9
+            seated = ok.any(axis=1)
+            d = dirs[np.where(ok, toward, -np.inf).argmax(axis=1)]                        # (R, 2)
+            axis_x = np.abs(d[:, 0]) > 0.5
+            if lab >= 0:
+                # the dots stand on the line from the atom along the seat, past the label (render.ts): across the seat
+                # they keep the atom's place (above the N of H2N, not above the middle of the label)
+                b = boxes[:, lab]
+                c = (b[:, :2] + b[:, 2:]) / 2
+                c = np.where(axis_x[:, None], np.stack((c[:, 0], p[:, 1]), axis=1), np.stack((p[:, 0], c[:, 1]), axis=1))
+                edge = np.where(axis_x, (b[:, 2] - b[:, 0]) / 2, (b[:, 3] - b[:, 1]) / 2)
+            else:
+                c, edge = p, np.zeros(R)
+            mid = c + d * (edge + PAIR_OFF)[:, None]
+            half = np.stack((np.where(axis_x, PAIR_DEPTH, PAIR_SPAN), np.where(axis_x, PAIR_SPAN, PAIR_DEPTH)), axis=1)
+            dots = np.concatenate((mid - half, mid + half), axis=1)                       # (R, 4)
+            gap = lr._box_gaps(dots[:, None], O).min(axis=1)                              # (R,)
+            out += np.where(seated, np.maximum(0.0, g - gap), 0.0)
+        return out
 
     def _gap(self, present, pts, boxes):
         """Sum over pairs of molecules of how far the white between their closest ink falls short of SPECIES_GAP
@@ -390,7 +718,7 @@ class Panel(object):
         pair of molecules in PAIR_EXTRA asks for that much more."""
         R, g = len(pts), layout.SPECIES_GAP
         shapes = []
-        arrays, exempts = self._gap_arrays(present)
+        arrays, exempts, atoms = self._gap_arrays(present)
         for rows, (kind, a, b, t) in zip(self._items(present), arrays):
             bx = np.zeros((R, len(rows), 4))
             k = kind == 0
@@ -402,7 +730,7 @@ class Panel(object):
             if k.any():
                 bx[:, k] = boxes[:, a[k]]
             shapes.append(bx)
-        out = np.zeros(R)
+        out = self._extras_short(present, pts, boxes, shapes, atoms) + self._pairs_short(present, pts, boxes, shapes, atoms)
         need = g
         for x in range(len(shapes)):
             for y in range(x + 1, len(shapes)):
@@ -493,9 +821,12 @@ def _moves(lay, pid, sids, seats_now):
     for sid in sids[1:]:
         if lay.sp[sid]['xy']:
             # a molecule placed by hand keeps its shape and place, but shifts whole when it was drawn too close to
-            # another (PAIR_EXTRA)
-            if any(sid in pair for pair in PAIR_EXTRA):
+            # another (PAIR_EXTRA) or stands short of half a bond of white to the rest of the panel
+            clear = lay.clear_of_panel(sid, lay.xy[sid], hbond_ends=True)
+            if any(sid in pair for pair in PAIR_EXTRA) or clear is not lay.xy[sid]:
                 moves.extend(({sid: _shift(lay.xy[sid], dg, d)}, 'shift') for dg in range(0, 360, 45) for d in SHIFTS)
+                if clear is not lay.xy[sid]:
+                    moves.append(({sid: clear}, 'clear'))
             continue
         xy = lay.xy[sid]
         moves.extend(({sid: _shift(xy, dg, d)}, 'shift') for dg in range(0, 360, 45) for d in SHIFTS)
@@ -595,12 +926,30 @@ def _text_cost(lay, pid):
     return GAP * cost
 
 
-def _whole(lay, panel):
+def _name_cost(lay, pid):
+    """GAP per bond two residue names of different molecules of the panel stand closer than the layout keeps them
+    (layout.TEXT_APART; the check fails under check_rules.TEXT_APART_BONDS, and the drawn names come nearer than these
+    boxes): part of the estimate Layout.run compares, not of the score settle lowers."""
+    p = lay.panels[lay.pidx[pid]]
+    names = []
+    for key in p['species']:
+        sid = '%s.%s' % (pid, key)
+        if sid in lay.xy:
+            names += [(sid, b) for b in lay.residue_boxes(sid, lay.expanded(sid, lay.xy[sid]))]
+    return GAP * sum(max(0.0, layout.TEXT_APART - layout._box_gap(a, b))
+                     for i, (sa, a) in enumerate(names) for sb, b in names[i + 1:] if sa != sb)
+
+
+def _whole(lay, panel, orient=True):
     """The whole panel score where the molecules stand: the pair part, the letters' collisions (panel_cost) and the
-    texts placed after settle (_text_cost)."""
+    texts placed after settle (_text_cost); without the orientation term when not orient."""
     geo = {s: panel.geometry(s, [lay.xy[s]]) for s in panel.sids}
-    return (float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0]) + lr.panel_cost(lay, panel.pid)
-            + _text_cost(lay, panel.pid))
+    was, panel.use_orient = panel.use_orient, panel.use_orient and orient
+    try:
+        pair = float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0])
+    finally:
+        panel.use_orient = was
+    return pair + lr.panel_cost(lay, panel.pid) + _text_cost(lay, panel.pid)
 
 
 def _pairs(lay, pid, sids):
@@ -765,6 +1114,49 @@ def _kick(lay, pid, sids, panel, seats_now, score):
     return best[0]
 
 
+def _chord_crosses(lay, fs, fe, ms, me):
+    """Whether the straight line between the two ends of a reacting pair crosses a bond of either molecule that does
+    not hold an end atom."""
+    a, b = lay.end_point(fs, fe, lay.xy[fs]), lay.end_point(ms, me, lay.xy[ms])
+    ends = {(fs, m) for m in fe if m is not None} | {(ms, m) for m in me if m is not None}
+    def side(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    for sid in (fs, ms):
+        mol, xy = lay.mol[sid], lay.xy[sid]
+        for i, j in map(tuple, mol.order):
+            u, v = mol.map[i], mol.map[j]
+            if (sid, u) in ends or (sid, v) in ends:
+                continue
+            p, q = xy[u], xy[v]
+            if side(a, b, p) * side(a, b, q) < 0 and side(p, q, a) * side(p, q, b) < 0:
+                return True
+    return False
+
+
+def _orbit(lay, pid, sids, panel, seats_now, score):
+    """When the descent stops with a curved arrow between two molecules that no arc keeps clear of ink, or whose
+    straight chord crosses a bond of the two (_chord_crosses; its arc goes the long way round): the moving
+    molecule of that reacting pair turned about its partner's end by ORBIT, each followed by the quick search.  The
+    best when it lowers the whole score (taken, and returned), else None with nothing moved."""
+    blocked = panel.blocked_now()
+    here = {s: dict(lay.xy[s]) for s in sids}
+    best = None
+    for fs, fe, ms, me in _pairs(lay, pid, sids):
+        if (ms not in blocked or fs not in blocked) and not _chord_crosses(lay, fs, fe, ms, me):
+            continue
+        c = lay.end_point(fs, fe, here[fs])
+        for deg in ORBIT:
+            lay.xy[ms] = _turn(here[ms], c, deg)
+            sc, _ = _descend(lay, pid, sids, panel, seats_now, quick=True)
+            if sc < score - 1e-6 and (best is None or sc < best[0]):
+                best = (sc, {s: dict(lay.xy[s]) for s in sids})
+            lay.xy.update({s: dict(xy) for s, xy in here.items()})
+    if best is None:
+        return None
+    lay.xy.update(best[1])
+    return best[0]
+
+
 def _candidates(lay, pid, sids, panel, seats_now, start, first):
     """The settled layouts of the panel, distinct by _signature, best first after the one settle keeps (first): each
     reacting molecule turned about its partner's end by ORBIT, and mirrored when it has no stereocenter, then settled;
@@ -825,14 +1217,21 @@ def _settle_panel(lay, p, ctx):
     pid = p['id']
     sids = [s for s in ('%s.%s' % (pid, k) for k in p['species']) if s in lay.xy]
     if len(sids) < 2:
+        if sids:        # the estimate Layout.run compares: one molecule's letters and its texts
+            lay.panel_est[pid] = lr.panel_cost(lay, pid) + _text_cost(lay, pid)
         return
     base = _key(lay, pid) + (tuple(sorted((tuple(sorted(k)), v) for k, v in PAIR_EXTRA.items() if set(k) <= set(sids))),)
+    # the orientation term reads the earlier panels' places
+    base += ((lay.orient and pid not in lay.orient_off),
+             tuple(_sig(lay.xy[r]) for r in (lay.earlier(s) for s in sids) if r) if lay.orient else ())
     key = (base, CHOICE.get(pid))
     if key in _SETTLED and (pid not in CHOICE or base in _FOUND):
         if pid in CHOICE:
             lay.__dict__.setdefault('settle_found', {})[pid] = _FOUND[base]
-        places, note = _SETTLED[key]
+        places, note, est, used = _SETTLED[key]
         lay.xy.update({s: dict(xy) for s, xy in places.items()})
+        lay.panel_est[pid] = est
+        lay.orient_used = lay.orient_used or used
         if note:
             lay.notes.append(note)
         return
@@ -871,6 +1270,11 @@ def _settle_panel(lay, p, ctx):
             break
         score, more = _descend(lay, pid, sids, panel, seats_now)
         moved += ['regrouped'] + more
+    # an arrow between two molecules still blocked on every arc: the moving molecule tried on the other sides of its
+    # partner's end
+    if _orbit(lay, pid, sids, panel, seats_now, score) is not None:
+        score, more = _descend(lay, pid, sids, panel, seats_now)
+        moved += ['orbit'] + more
     # the seats cached while regrouping were fitted with other molecules elsewhere: the other candidates search as
     # they would without it
     seat_cache.clear()
@@ -891,6 +1295,7 @@ def _settle_panel(lay, p, ctx):
             if moved else None)
     if note:
         lay.notes.append(note)
-    _SETTLED[key] = ({s: dict(lay.xy[s]) for s in sids}, note)
+    lay.panel_est[pid] = _whole(lay, panel, orient=False) + _name_cost(lay, pid)
+    _SETTLED[key] = ({s: dict(lay.xy[s]) for s in sids}, note, lay.panel_est[pid], bool(panel.orient))
     while len(_SETTLED) > 200:
         _SETTLED.popitem(last=False)
