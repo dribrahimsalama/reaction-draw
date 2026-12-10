@@ -426,6 +426,8 @@ function ownSymbol(mol: any, pcs: {text: string; box: Box; sign: boolean}[][], p
 // bond's axis is nearer and the end sits beside the middle part of that bond (20-80 % along it): then that bond.
 // `center` is the atom whose center is nearest.  The router keeps every end reading as what was asked; the report
 // gives this reading for each end.
+// of a bond's length: how far a bond end of an arrow stays inside the part of the bond that reads as the bond
+const BOND_END_EDGE = 0.03;
 function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
@@ -440,7 +442,7 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle = bond >= 0 && along > 0.2 && along < 0.8;
-  return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle};
+  return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle, along};
 }
 
 // the atoms on start's side of bond `cut` (hydrogen bonds do not join); null when the bond is in a ring
@@ -1336,7 +1338,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const j = end.atoms[0];
       return (r.kind !== 'atom' || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
     }
-    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) ? 600 : 0;
+    // a bond end keeps BOND_END_EDGE inside the middle that reads as the bond (0.2 to 0.8 of it): on the edge, the
+    // glyphs of another platform's font move it out and it reads as the atom
+    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < 0.2 + BOND_END_EDGE || r.along > 0.8 - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p: Pt): [number, number] => [p[0] / L, -p[1] / L];
   const radial = (n: number) => Array.from({length: n}, (_, k) => (2 * Math.PI * k) / n);
