@@ -1522,11 +1522,14 @@ def det_chain_angles(f, report_all=False):
     from iupac_features import METALS
     ring = _in_ring(f)
     poly_ends = _polymer_crossing_refs(f)
+    poly_species = {end.rsplit(':', 1)[0] for end in poly_ends}
     out, rows = [], []
     for ref, nb in f.nbrs.items():
         if f.atoms[ref]['el'] in METALS or f.atoms[ref].get('kind') == 'center':
             continue
-        if ref not in ring and len(nb) == 2 and _linear(f, ref) and f.atoms[ref].get('kind') != 'residue':
+        # a linear atom of a repeat unit (a nitrile, an alkyne on the backbone) keeps its 180 degrees
+        if ref.rsplit(':', 1)[0] in poly_species and ref not in ring and len(nb) == 2 and _linear(f, ref) \
+                and f.atoms[ref].get('kind') != 'residue':
             p = f.xy(ref)
             a = adiff(angle_of(p, f.xy(nb[0])), angle_of(p, f.xy(nb[1])))
             dev = abs(a - 180.0)
