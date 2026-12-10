@@ -9921,7 +9921,7 @@ function alignFree(mol, ctx, i) {
   const runs = d.labels.filter((_, k) => d.labelAt[k] && d.labelAt[k][0] === p[0] && d.labelAt[k][1] === p[1]);
   return !runs.length || runs.length === 1 && a.label.length === 1 && runs[0].text === a.label;
 }
-function foreignShort(mol, ctx, job, i) {
+function foreignShort(mol, ctx, job, i, need = 0.5 * L) {
   const speciesOf = (j) => String(job.refs?.[j] ?? "").replace(/:[^:]*$/, "");
   const mine = speciesOf(i);
   if (!mine) return 0;
@@ -9933,7 +9933,7 @@ function foreignShort(mol, ctx, job, i) {
     const s = speciesOf(j);
     if (j !== i && !partners.has(j) && s && s !== mine && !reached.has(s)) for (const q of list) room = Math.min(room, boxGap(part.box, q.box));
   });
-  return Math.max(0, 0.5 * L - room);
+  return Math.max(0, need - room);
 }
 function placeFoldedHydrogens(mol, ctx, job) {
   for (let i = 0; i < mol.atoms.length; i++) {
@@ -9979,10 +9979,10 @@ function keepHydrogenSides(mol, ctx, job) {
       if (was.length && now2.length && !now2.some((m) => was.includes(m))) continue;
       const px = atomPxOf(mol), toward = SIDE_DEG[want] ?? 0;
       if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward) continue;
-      const saved = mol.atoms[i].align;
+      const saved = mol.atoms[i].align, short2 = foreignShort(mol, ctx, job, i, L);
       const fit = (stackable(mol, i) ? ["left", "right", "above", "below"] : ["left", "right"]).find((align) => {
         mol.atoms[i].align = align;
-        return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1;
+        return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short2 + 1e-6;
       });
       mol.atoms[i].align = fit ?? saved;
     }

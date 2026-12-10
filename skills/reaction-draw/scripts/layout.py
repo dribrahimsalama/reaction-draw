@@ -3213,6 +3213,12 @@ class Layout(object):
             pa, pb = self.xy[a['sid']][a['atom']], self.xy[b['sid']][b['atom']]
             count = max(2, int(dist(pa, pb) / .15))
             pts += [(add(pa, (pb[0] - pa[0], pb[1] - pa[1]), k / count), False) for k in range(count + 1)]
+        for b in p['boxes']:            # the two sides of a transition state's brackets, drawn round its species (arrange)
+            if b.get('ts'):
+                x1, y1, x2, y2 = self.bbox(['%s.%s' % (pid, k) for k in b['species']])
+                x1, y1, x2, y2 = x1 - b['pad'], y1 - b['pad'], x2 + b['pad'], y2 + b['pad']
+                count = max(2, int((y2 - y1) / .15))
+                pts += [((x, y1 + (y2 - y1) * k / count), False) for x in (x1, x2) for k in range(count + 1)]
         boxes, names = [], []
         for sid in sids:
             ex = self.expanded(sid, self.xy[sid])

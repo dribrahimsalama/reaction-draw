@@ -1032,10 +1032,10 @@ function alignFree(mol: any, ctx: Ctx, i: number): boolean {
   const runs = d.labels.filter((_: any, k: number) => d.labelAt[k] && d.labelAt[k][0] === p[0] && d.labelAt[k][1] === p[1]);
   return !runs.length || (runs.length === 1 && a.label.length === 1 && runs[0].text === a.label);
 }
-// How far the white between atom i's letters and the letters of other molecules falls short of half a bond
-// (check_rules.py species_gap), counting only molecules no curved arrow reaches (the later retries keep their seats) and
+// How far the white between atom i's letters and the letters of other molecules falls short of `need` (half a bond:
+// check_rules.py species_gap), counting only molecules no curved arrow reaches (the later retries keep their seats) and
 // leaving out the atom's hydrogen-bond partners.
-function foreignShort(mol: any, ctx: Ctx, job: any, i: number): number {
+function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = 0.5 * L): number {
   const speciesOf = (j: number) => String(job.refs?.[j] ?? '').replace(/:[^:]*$/, '');
   const mine = speciesOf(i);
   if (!mine) return 0;
@@ -1047,7 +1047,7 @@ function foreignShort(mol: any, ctx: Ctx, job: any, i: number): number {
     const s = speciesOf(j);
     if (j !== i && !partners.has(j) && s && s !== mine && !reached.has(s)) for (const q of list) room = Math.min(room, boxGap(part.box, q.box));
   });
-  return Math.max(0, 0.5 * L - room);
+  return Math.max(0, need - room);
 }
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
@@ -1102,8 +1102,10 @@ function keepHydrogenSides(mol: any, ctx: Ctx, job: any) {
       if (mol.bonds.some((b: any) => b.atoms.includes(i) && b.type !== HBOND && !b.atoms.some((j: number) => mol.atoms[j].hidden)
         && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward
         || radicalSeat(mol, job, i) === toward) continue;
-      const saved = mol.atoms[i].align;
-      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1; });
+      // nor, within a bond, nearer the letters of another molecule than the side it leaves: the layout kept half a bond
+      // of white beside the side the label had, and bonds still grow after this step (lengthenLabelBonds, a squeezed ring)
+      const saved = mol.atoms[i].align, short = foreignShort(mol, ctx, job, i, L);
+      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short + 1e-6; });
       mol.atoms[i].align = fit ?? saved;
     }
   }

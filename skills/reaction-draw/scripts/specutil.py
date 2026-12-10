@@ -1056,7 +1056,9 @@ def label_text(sp, a, xy):
         return (hs + sym) if sym in ('O', 'S') else (sym + hs)
     x0 = xy[mp][0]
     dx = sum(xy[sp['graph']['atoms'][j]['map']][0] - x0 for j in nbrs) / max(1, len(nbrs))
-    if dx > 0.25 or (sym == 'N' and a['charge'] > 0 and dx > -0.25):
+    # bonds at standard angles (0 and 240 degrees) meet the limit exactly: there the H go left, as the drawing reads
+    # such a label (octet_draw.auto_reading), not by rounding
+    if dx > 0.25 - 1e-6 or (sym == 'N' and a['charge'] > 0 and dx > -0.25):
         return hs + sym
     return sym + hs
 
