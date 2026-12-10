@@ -2750,7 +2750,75 @@ class Layout(object):
                     self.notes = [n for n in self.notes if n in notes or not (n.startswith(pid + '.') or n.startswith('panel %s:' % pid))]
             self.panel_est = est
         self.snap_substituents()
+        self.face_partners()
         return self.arrange()
+
+    def face_partners(self):
+        """An explicit H at an end of a curved arrow whose other end is on another molecule (an H a base takes) and
+        whose bond points more than 90 degrees away from that end: the arrow comes round the H's atom and its head
+        lands beside the bond, where a hook of that bond's electrons onto the atom also needs room.  The H is turned
+        about its atom into the open gap (100 degrees or more between the atom's other bonds, not inside a ring) that
+        faces the other end, as layout_repair._h_turns turns it after a drawing, and kept there only when it stands as
+        far from every other atom of its panel as SNAP_CLEAR (or as it stood), its bond crosses no other bond and the
+        panel's estimate does not grow."""
+        import layout_repair as lr
+
+        def cross(p1, p2, p3, p4):
+            def o(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return o(p1, p2, p3) * o(p1, p2, p4) < -1e-9 and o(p3, p4, p1) * o(p3, p4, p2) < -1e-9
+
+        for p in self.panels:
+            pid = p['id']
+            for ar in p['arrows']:
+                ends = list(dict.fromkeys((r['sid'], r[k]) for e in (ar['from'], ar['to']) for r in lr._ends(e)
+                                          for k in ('atom', 'atom2') if r.get(k) is not None))
+                for sid, m in ends:
+                    sp, mol = self.sp.get(sid), self.mol.get(sid)
+                    if mol is None or sid not in self.xy or m not in self.xy[sid] or sp.get('ts') or m in sp['xy']:
+                        continue
+                    i = mol.idx[m]
+                    if not mol.is_h[i] or len(mol.adj[i]) != 1:
+                        continue
+                    others = [(s, q) for s, q in ends if s != sid and s in self.xy and q in self.xy[s]]
+                    if not others:
+                        continue
+                    xy = self.xy[sid]
+                    root = mol.map[mol.adj[i][0]]
+                    c, t = xy[root], self.xy[others[0][0]][others[0][1]]
+                    cur, want = ang(xy[m][0] - c[0], xy[m][1] - c[1]), ang(t[0] - c[0], t[1] - c[1])
+                    if root in sp['xy'] or adiff(cur, want) <= 90:
+                        continue
+                    nbs = [q for q in mol.nb_maps(root) if q != m and q in xy]
+                    dirs = {q: ang(xy[q][0] - c[0], xy[q][1] - c[1]) for q in nbs}
+                    ring = [dirs[q] for q in nbs if frozenset((mol.idx[root], mol.idx[q])) in mol.ring_bonds]
+                    inside = lambda st, g: g < 180 and any(adiff(st, a) < 1e-6 for a in ring) and \
+                        any(adiff((st + g) % 360, a) < 1e-6 for a in ring)
+                    mids = [(st + g / 2.0) % 360 for st, g in gaps(list(dirs.values())) if g >= 100 and not inside(st, g)] \
+                        if len(dirs) > 1 else [(d + s) % 360 for d in dirs.values() for s in (120, -120)]
+                    if not mids:
+                        continue
+                    best = min(mids, key=lambda d: adiff(d, want))
+                    if adiff(best, cur) < 30:
+                        continue
+                    u, r = vec(best), dist(c, xy[m])
+                    new = dict(xy)
+                    new[m] = (c[0] + u[0] * r, c[1] + u[1] * r)
+                    panel = [o for o in self.xy if self.sp[o]['panel'] == pid]
+                    rest = [self.xy[o][q] for o in panel for q in self.xy[o] if not (o == sid and q in (m, root))]
+                    near = lambda h: min([dist(h, q) for q in rest] or [9.0])
+                    if near(new[m]) < min(SNAP_CLEAR, near(xy[m])) - 1e-9:
+                        continue
+                    bonds = [(o, self.mol[o].map[a], self.mol[o].map[b]) for o in panel for a, b in (tuple(e) for e in self.mol[o].order)]
+                    if any(cross(c, new[m], self.xy[o][a], self.xy[o][b]) for o, a, b in bonds
+                           if a in self.xy[o] and b in self.xy[o] and not (o == sid and root in (a, b))):
+                        continue
+                    before = lr.panel_cost(self, pid)
+                    self.xy[sid] = new
+                    if lr.panel_cost(self, pid) > before + 1e-6:
+                        self.xy[sid] = xy
+                        continue
+                    self.notes.append('%s: H %d turned toward %s:%d' % (sid, m, others[0][0], others[0][1]))
 
     def snap_substituents(self):
         """Last turns of end groups, each kept only when it brings no atom nearer than SNAP_CLEAR (or than it stood) to
@@ -2760,11 +2828,13 @@ class Layout(object):
         small one a quarter of the angle beside it), each keeping its side; (b) an atom off a ring with one chain bond
         and three one-atom groups: the three fanned at 120, 180 and 240 degrees from the chain bond, so one continues the
         chain.  A turn is also undone when the panel's predicted letter collisions or hydrogen-bond troubles (dotted
-        lines across bonds, lines or labels) grow.  Species with a wedge or hash asked in bond_style, metals, atoms with
-        a metal geometry and transition states are left; a stereocenter is turned too (its wedges are drawn later from
-        the final coordinates)."""
+        lines across bonds, lines or labels) grow, or when it brings the species' letters closer than the letters check
+        allows (layout_repair._letter_shortfall, as untangle_letters counts them).  Species with a wedge or hash asked
+        in bond_style, metals, atoms with a metal geometry and transition states are left; a stereocenter is turned too
+        (its wedges are drawn later from the final coordinates)."""
         from iupac_features import METALS
         import layout_repair as lr
+        clear = lr.rules.LETTER_CLEAR_PT / self.style['bond_length_pt']
 
         def ang_(c, q):
             return math.degrees(math.atan2(q[1] - c[1], q[0] - c[0])) % 360.0
@@ -2866,10 +2936,10 @@ class Layout(object):
                 if any(cross(new[a], new[b], place(o, x, new), place(o, y, new)) for a, b in mine for o, x, y in rest
                        if not (o == sid and {a, b} & {x, y})):
                     continue
-                before = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)))
+                before = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)), lr._letter_shortfall(self, sid, clear))
                 self.xy[sid] = new
-                after = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)))
-                if after[0] > before[0] + 1e-6 or after[1] > before[1]:
+                after = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)), lr._letter_shortfall(self, sid, clear))
+                if after[0] > before[0] + 1e-6 or after[1] > before[1] or after[2] > before[2] + 1e-9:
                     self.xy[sid] = xy
                     continue
                 self.notes.append('%s: end groups at %s turned to %s' % (sid, m, ', '.join('%s %.0f' % (q, a) for q, a in sorted(targets.items()))))
