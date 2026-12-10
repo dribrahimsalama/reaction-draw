@@ -1067,7 +1067,7 @@ def _room_options(fig, crowd, done):
                     seen.add(y)
                     stack.append(y)
         return seen
-    def path_singles(a, b, seen):
+    def path_singles(a, b, seen, gap=ROOM_PT):
         out = []
         prev, queue = {a: None}, [a]
         while queue:
@@ -1089,18 +1089,26 @@ def _room_options(fig, crowd, done):
             if v in su:                                 # a ring bond keeps its length
                 continue
             whole = {r for r in fig.atoms if r.rsplit(':', 1)[0] == u.rsplit(':', 1)[0]}
+            line = visible.get(frozenset((u, v))) if fig.labeled(u) and fig.labeled(v) else None
             for moving, anchor, atoms in ((u, v, su), (v, u, whole - su)):
                 (x0, y0), (x1, y1) = fig.xy(anchor), fig.xy(moving)
                 length = math.hypot(x1 - x0, y1 - y0) or 1.0
                 for ratio in ROOM_RATIOS:
                     grow = ratio * fig.bond_pt - length
+                    # beyond the checks' STRETCH_MAX, which the length checks warn of unless it is a two-label bond
+                    # whose line still shows no more than LINE_SHOW, only for a pair whose ink collides (counted ROOM_PT
+                    # or more short); a slightly crowded pair keeps the bond within the checks
+                    if ratio > check_rules.STRETCH_MAX + 1e-9 and gap > 0 and (
+                            line is None or line + grow > check_rules.LINE_SHOW * fig.bond_pt):
+                        continue
                     if grow > 0.02 * fig.bond_pt:
                         d = ((x1 - x0) / length * grow, (y1 - y0) / length * grow)
                         out.append(((u, v, moving, ratio), {r: d for r in atoms}, grow))
         return out
+    visible = {frozenset((r['a'], r['b'])): r['visible'] for r in fig.report.get('bonds') or [] if r.get('visible') is not None}
     singles, seen = [], set(done)
-    for _, a, b in crowd[:ROOM_PAIRS]:
-        singles += path_singles(a, b, seen)
+    for g, a, b in crowd[:ROOM_PAIRS]:
+        singles += path_singles(a, b, seen, g)
 
     def shortfall(choice):
         """(summed shortfall, pairs brought closer) of the choice's growths applied together."""
@@ -1303,7 +1311,7 @@ def retry_texts(out, fig, result, draw, draw_args, stats):
     jobs = []
     for p in fig.resolved['panels']:
         for i, t in enumerate(p['texts']):
-            if t['text'] not in names or t['text'] == '+':
+            if t['text'].replace('\n', '') not in names or t['text'] == '+':     # a drawn text reads its lines run together
                 continue
             w = h = None
             for d in drawn:              # the drawn box of this text: the one whose middle is at its place
@@ -1575,6 +1583,32 @@ HOOK_MAX_LEN = 0.85                        # bond lengths: a longer route is a w
 HOOK_AIM_DEG = 60                          # a hook's head turned further from its atom's center does not point at it
 
 
+def _pinched_hooks(resolved):
+    """The ids of the curved arrows from the pair of an atom drawn without a label into one of its own bonds whose other
+    atom has a label.  The pair's dots stand close to the bare vertex and the label hides a third of the bond, so at the
+    standard length the arrow's two ends come closer than a short hook needs (adapter.ts: 0.42 bond lengths) and the
+    arrow can only loop; retry_short_hooks would grow the bond and draw the hook short after the first drawing."""
+    labels = {a['ref']: a.get('label') for p in resolved['panels'] for a in p['atoms']}
+    ids = []
+    for panel in resolved['panels']:
+        for c in panel['curved']:
+            a, b = c['from'], c['to']
+            if a['kind'] == 'atom' and b['kind'] == 'bond' and a['refs'][0] in b['refs'] and not labels.get(a['refs'][0]) \
+                    and any(labels.get(r) for r in b['refs'] if r != a['refs'][0]):
+                ids.append(c['id'])
+    return ids
+
+
+def _with_hooks(hooks, options):
+    """The adapter options with the short hooks of hooks added: the arrow ids joined, the larger bond ratio."""
+    out = dict(options or {})
+    out['compactArrows'] = sorted(set(out.get('compactArrows') or ()) | set(hooks['compactArrows']))
+    grown = out.get('stretchArrows') or {}
+    out['stretchArrows'] = {'ids': sorted(set(grown.get('ids') or ()) | set(hooks['stretchArrows']['ids'])),
+                            'ratio': max(grown.get('ratio') or 0, hooks['stretchArrows']['ratio'])}
+    return out
+
+
 def _clear_of_arrows(result, ids):
     """No arrows_clear warning, touching arrows or loop names one of the arrows ids."""
     ids = set(ids)
@@ -1699,8 +1733,17 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     t1 = time.time()
     native_backend = draw is None
     _progress('first drawing')
+    # an arrow from a bare vertex's pair into its bond to a label is drawn as a short hook on its bond grown to the
+    # largest of STRETCH_RATIOS from the first drawing on, every later drawing keeping it so
+    pinched = _pinched_hooks(resolved) if native_backend else []
+    early = {'compactArrows': pinched, 'stretchArrows': {'ids': pinched, 'ratio': STRETCH_RATIOS[-1]}} if pinched else {}
     try:
         draw = draw or _backend()
+        if early:
+            notes.append(_hook_note(early))
+            drawn_plain = draw
+            def draw(resolved, dest, options=None, **kw):
+                return drawn_plain(resolved, dest, options=_with_hooks(early, options), **kw)
         draw(resolved, out, png_width=png_width, octet_dir=octet_dir, node_modules=node_modules, browser_cmd=browser_cmd, dpi=dpi)
     except Exception as e:
         _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, stereo_lines)
@@ -1710,6 +1753,9 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     try:
         fig = check_rules.load_figure(out)
         result = check_rules.run_checks(fig)
+        # the first drawing's verdict, before any automatic fix: how far the layout alone got
+        first_drawing = {'failed': list(result['failed']),
+                         'findings': {n: result['checks'][n]['findings'] for n in result['failed']}}
         short, hooks_fig = {}, None
         if native_backend:
             retry_counts['retry_short_hooks'] = {'draws': 0}
@@ -1860,7 +1906,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         lines.append(LAYOUT_NEXT)
     audit = check_rules.audit_lines(fig.features)
     _write_state(out, checks={'result': result, 'times_s': times,
-                             'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts},
+                             'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts,
+                             'first_drawing': first_drawing},
                  summary=lines + audit)
     for line in lines + audit:                       # the audit items are the agent's next step
         if not line.startswith('WARNING:'):          # a warning asks nothing of the agent

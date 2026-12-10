@@ -9173,6 +9173,45 @@ window.checkEnvironment = () => {
 };
 var atomPxOf = (mol) => mol.atoms.map((a) => [a.location[0] * L, -a.location[1] * L]);
 var fittedArrows = (mol, ctx) => fitArrows(mol, L, (c) => Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
+var FISHHOOK_HEAD = { length: 6, centre: 5.25, width: 2 };
+function drawnShapes(a, f, L2) {
+  const shapes = arrowShapes(a, f, L2);
+  const half = a.end ?? (a.kind === "fishhook" ? "left" : "full");
+  if (half !== "left" && half !== "right") return shapes;
+  const heads = shapes.filter((q) => q.length === 3);
+  if (heads.length !== 1) return shapes;
+  const path = arrowPath(a, L2).map((p) => [p[0], p[1]]);
+  if (path.length < 2) return shapes;
+  const hw = f.line / 2, H = FISHHOOK_HEAD.length * f.line, C = FISHHOOK_HEAD.centre * f.line, W = FISHHOOK_HEAD.width * f.line;
+  const cut = (pts, trim) => {
+    const out2 = [...pts];
+    for (let left = trim; left > 0 && out2.length > 1; ) {
+      const q = out2[out2.length - 1], p = out2[out2.length - 2], d = dist(p, q);
+      if (d > left) {
+        out2[out2.length - 1] = [q[0] + (p[0] - q[0]) * left / d, q[1] + (p[1] - q[1]) * left / d];
+        break;
+      }
+      left -= d;
+      out2.pop();
+    }
+    return out2;
+  };
+  const T = path[path.length - 1], back2 = cut(path, H).pop();
+  const dl = dist(back2, T) || 1, u = [(T[0] - back2[0]) / dl, (T[1] - back2[1]) / dl], n = [-u[1], u[0]];
+  const ob = heads[0][1], sgn = (ob[0] - T[0]) * n[0] + (ob[1] - T[1]) * n[1] >= 0 ? 1 : -1;
+  const base = [T[0] - u[0] * H, T[1] - u[1] * H], notch = [T[0] - u[0] * C, T[1] - u[1] * C];
+  const shaft = cut(path, C);
+  const out = shapes.filter((q) => q.length !== 3 && q.length !== 4);
+  for (let k = 0; k + 1 < shaft.length; k++) {
+    const p = shaft[k], q = shaft[k + 1], d = dist(p, q);
+    if (d < 1e-9) continue;
+    const m = [-(q[1] - p[1]) / d * hw, (q[0] - p[0]) / d * hw];
+    out.push([[p[0] + m[0], p[1] + m[1]], [q[0] + m[0], q[1] + m[1]], [q[0] - m[0], q[1] - m[1]], [p[0] - m[0], p[1] - m[1]]]);
+  }
+  const end = shaft[shaft.length - 1];
+  out.push([T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W], [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw], [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]]);
+  return out;
+}
 var placed = (mol, d, ctx, arrows) => placeCaptions(mol, d, ctx.capWidth, arrows, ctx.pt, ctx.style.captionSize);
 var obstacleCaps = (mol, caps, job) => {
   const skip = /* @__PURE__ */ new Set([
@@ -9317,6 +9356,7 @@ function ownSymbol(mol, pcs, px, i) {
   const own = pcs[i].filter((p) => !p.sign && p.text === mol.atoms[i].label);
   return own.length ? own.reduce((a, b) => boxDist(px[i], a.box) <= boxDist(px[i], b.box) ? a : b).box : union3(pcs[i].filter((p) => !p.sign).map((p) => p.box));
 }
+var BOND_END_EDGE = 0.03;
 function readEnd(mol, px, symbolBox, p) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
@@ -9344,7 +9384,7 @@ function readEnd(mol, px, symbolBox, p) {
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle2 = bond >= 0 && along > 0.2 && along < 0.8;
-  return { kind: middle2 && dB < dA ? "bond" : "atom", atom, bond, center, dA, dB, middle: middle2 };
+  return { kind: middle2 && dB < dA ? "bond" : "atom", atom, bond, center, dA, dB, middle: middle2, along };
 }
 function branchSide(mol, start, across, cut) {
   const seen = /* @__PURE__ */ new Set([start]), todo = [start];
@@ -9471,6 +9511,7 @@ function stretchArrowBonds(mol, job) {
   return rows;
 }
 var CHARGE_ROOM = 5;
+var CHARGE_CLEAR = 0.5;
 function placeCharges(mol, ctx, job, only) {
   const { f, measure, ratio } = ctx, t0 = now(), fixed = new Set(job.fixedChargeAngles ?? []);
   const todo = mol.atoms.map((_, i) => i).filter((i) => mol.atoms[i].circled && Math.abs(mol.atoms[i].charge ?? 0) === 1 && !fixed.has(i) && (only === void 0 || i === only));
@@ -9515,14 +9556,18 @@ function placeCharges(mol, ctx, job, only) {
   const reacting = new Set((job.curved ?? []).filter((r) => r.electrons !== 1 && r.src.kind === "atom").map((r) => r.src.atoms[0]));
   const speciesOf = (j) => String(job.refs?.[j] ?? "").replace(/:[^:]*$/, "");
   const partnersOf = (i) => new Set(mol.bonds.filter((b) => b.type === HBOND2 && b.atoms.includes(i)).map((b) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]));
-  const reached = new Set((job.curved ?? []).flatMap((r) => [...r.src.atoms, ...r.snk.atoms]).map(speciesOf));
   const foreignRoom = (i, c, Rout) => {
     const mine = speciesOf(i), partners = partnersOf(i);
     let room = Infinity;
     if (!mine) return room;
+    const other = (j) => j !== i && !partners.has(j) && !!speciesOf(j) && speciesOf(j) !== mine;
     pcs.forEach((list, j) => {
-      if (j !== i && !partners.has(j) && speciesOf(j) && speciesOf(j) !== mine && !reached.has(speciesOf(j))) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout);
+      if (other(j)) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout);
     });
+    for (const b of mol.bonds) if (b.type !== HBOND2 && other(b.atoms[0]) && other(b.atoms[1]) && !b.atoms.some((j) => mol.atoms[j].hidden))
+      room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
+    for (const e of base.electrons) if (e.key?.startsWith("pair") && other(e.atom))
+      room = Math.min(room, dist(c, e.at) - Rout - 0.28 * f.size * ratio(mol.atoms[e.atom]));
     return room;
   };
   const cost = (i, k) => {
@@ -9580,7 +9625,7 @@ function placeCharges(mol, ctx, job, only) {
   }
   for (const i of todo) if (!inGroup.has(i)) groups.push([i]);
   const rows = [];
-  const minClear = job.options?.repairCharges ? 4 : 2;
+  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (CHARGE_CLEAR + 0.1) * ctx.pt);
   if (only !== void 0) {
     const seats = angles.map((deg2, k) => ({ k, deg: deg2, c: cost(only, k), at: centers.get(only)[k] })).filter(({ c, at }) => at && c.clear >= minClear && !c.ownership && (c.sep ?? 0) >= 26 && !c.ringNear && c.total < 1e3).sort((a, b) => a.c.total - b.c.total).map(({ deg: deg2, c }) => ({ angle: deg2, cost: c.total }));
     return { rows: [], ms: now() - t0, seats };
@@ -9590,7 +9635,7 @@ function placeCharges(mol, ctx, job, only) {
     angles.forEach((_, k) => {
       const cs = g.map((i) => cost(i, k));
       if (cs.some((c) => c.clear < minClear || c.ownership || (c.sep ?? 0) < 26 || c.ringNear)) return;
-      const s = cs.reduce((t, c) => t + c.total, 0);
+      const s = cs.reduce((t, c) => t + c.total + 1e4 * c.crowded, 0);
       if (s < best) {
         best = s;
         bestK = k;
@@ -9684,49 +9729,64 @@ function placeLonePairs(mol, ctx, job) {
     for (let pairIndex = 0; pairIndex < count; pairIndex++) {
       const key = `pair${pairIndex}`;
       mol.atoms[i].pairs = pairIndex + 1;
-      let best = Infinity, angle2 = 90, axialClear = false;
-      for (const deg2 of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
-        if (deg2 % 90 && axialClear) continue;
-        mol.atoms[i].angles = { ...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg2 };
-        const d = render2(mol, f, measure, L), pair2 = d.electrons.find((e) => e.atom === i && e.key === key);
-        if (!pair2) continue;
-        const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = 0.09 * z;
-        const radians = deg2 * Math.PI / 180, normal = [Math.sin(radians), Math.cos(radians)];
-        const dots = [-1, 1].map((sign3) => [pair2.at[0] + sign3 * 0.19 * z * normal[0], pair2.at[1] + sign3 * 0.19 * z * normal[1]]);
-        const own = (poly) => dots.some((dot2) => poly.every(([x, y]) => dist([x, y], dot2) <= dotRadius + 0.1));
-        const movableCharges = d.electrons.filter((e) => e.key === "charge" && mol.atoms[e.atom].circled && !(job.fixedChargeAngles ?? []).includes(e.atom));
-        fixedInk ??= inkOf2(mol, ctx, job, d).filter((x) => ["caption", "arrow", "shape"].includes(x.kind));
-        const ink = [...d.polygons.filter((poly) => !own(poly) && !movableCharges.some((e) => poly.every(([x, y]) => dist([x, y], e.at) <= 0.34 * f.size * ctx.ratio(mol.atoms[e.atom]) + f.line / 2 + 0.6))), ...fixedInk.filter((x) => x.poly).map((x) => x.poly)];
-        const field = new Field(pad(union3(dots.map((p) => [p[0], p[1], p[0], p[1]])), 12), { polys: ink, boxes: fixedInk.filter((x) => x.box).map((x) => x.box) });
-        let clear = Math.min(...dots.map((dot2) => field.at(dot2) - dotRadius));
-        const pcs = piecesOf2(mol, d, ctx);
-        pcs.forEach((list, j) => {
-          if (j !== i) for (const p of list) for (const dot2 of dots) clear = Math.min(clear, boxDist(dot2, p.box) - dotRadius);
-        });
-        const symbol2 = ownSymbol(mol, pcs, px, i);
-        if (symbol2 && Math.min(...dots.map((dot2) => boxDist(dot2, symbol2))) > 0.5 * z) clear = Math.min(clear, 0);
-        const ownGap = Math.min(...dots.map((dot2) => symbol2 ? boxDist(dot2, symbol2) : dist(dot2, px[i])));
-        let otherGap = Infinity;
-        for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol2 && !q.text.includes("\u2022")) for (const dot2 of dots) otherGap = Math.min(otherGap, boxDist(dot2, q.box));
-        px.forEach((q, j) => {
-          if (j !== i && !mol.atoms[j].hidden) {
-            const b = ownSymbol(mol, pcs, px, j);
-            for (const dot2 of dots) otherGap = Math.min(otherGap, b ? boxDist(dot2, b) : dist(dot2, q));
+      const reacting = pairIndex === 0 && target;
+      let angle2 = 90, digit = false, firstClear = -Infinity;
+      for (const countBlocks of [true, false]) {
+        let best = Infinity, bestClear = -Infinity, axialClear = false, pick2 = 90, pickOpen = false;
+        for (const deg2 of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
+          if (deg2 % 90 && axialClear) continue;
+          mol.atoms[i].angles = { ...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg2 };
+          const d = render2(mol, f, measure, L), pair2 = d.electrons.find((e) => e.atom === i && e.key === key);
+          if (!pair2) continue;
+          const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = 0.09 * z;
+          const radians = deg2 * Math.PI / 180, normal = [Math.sin(radians), Math.cos(radians)];
+          const dots = [-1, 1].map((sign3) => [pair2.at[0] + sign3 * 0.19 * z * normal[0], pair2.at[1] + sign3 * 0.19 * z * normal[1]]);
+          const own = (poly) => dots.some((dot2) => poly.every(([x, y]) => dist([x, y], dot2) <= dotRadius + 0.1));
+          const movableCharges = d.electrons.filter((e) => e.key === "charge" && mol.atoms[e.atom].circled && !(job.fixedChargeAngles ?? []).includes(e.atom));
+          fixedInk ??= inkOf2(mol, ctx, job, d).filter((x) => ["caption", "arrow", "shape"].includes(x.kind));
+          const ink = [...d.polygons.filter((poly) => !own(poly) && !movableCharges.some((e) => poly.every(([x, y]) => dist([x, y], e.at) <= 0.34 * f.size * ctx.ratio(mol.atoms[e.atom]) + f.line / 2 + 0.6))), ...fixedInk.filter((x) => x.poly).map((x) => x.poly)];
+          const field = new Field(pad(union3(dots.map((p) => [p[0], p[1], p[0], p[1]])), 12), { polys: ink, boxes: fixedInk.filter((x) => x.box).map((x) => x.box) });
+          let clear = Math.min(...dots.map((dot2) => field.at(dot2) - dotRadius));
+          const pcs = piecesOf2(mol, d, ctx);
+          pcs.forEach((list, j) => {
+            if (j !== i) for (const p of list) for (const dot2 of dots) clear = Math.min(clear, boxDist(dot2, p.box) - dotRadius);
+          });
+          const symbol2 = ownSymbol(mol, pcs, px, i);
+          if (symbol2 && Math.min(...dots.map((dot2) => boxDist(dot2, symbol2))) > 0.5 * z) clear = Math.min(clear, 0);
+          const ownGap = Math.min(...dots.map((dot2) => symbol2 ? boxDist(dot2, symbol2) : dist(dot2, px[i])));
+          let otherGap = Infinity;
+          for (const q of pcs[i] ?? []) if (!q.sign && q.box !== symbol2 && !q.text.includes("\u2022")) {
+            const count2 = /^\d+$/.test(q.text);
+            digit ||= count2;
+            if (countBlocks || !count2) for (const dot2 of dots) otherGap = Math.min(otherGap, boxDist(dot2, q.box));
           }
-        });
-        if (ownGap >= otherGap) clear = Math.min(clear, 0);
-        const bondDirs = mol.bonds.filter((b) => b.type !== HBOND2 && b.atoms.includes(i) && !b.atoms.some((j) => mol.atoms[j].hidden)).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
-        const lineDirs = [...bondDirs, ...mol.bonds.filter((b) => b.type === HBOND2 && b.atoms.includes(i) && !(pairIndex === 0 && end && end.atoms.includes(b.atoms[0] === i ? b.atoms[1] : b.atoms[0]))).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]))];
-        const sep = Math.min(180, ...lineDirs.map((b) => angDiff(deg2, b)));
-        const across = bondDirs.some((b) => angDiff(deg2, b) + angDiff(b, want) <= angDiff(deg2, want) + 0.5 && angDiff(deg2, b) > 0.5 && angDiff(b, want) > 0.5);
-        const away = pairIndex === 0 && target && (angDiff(deg2, want) > 90 || across);
-        if (!(deg2 % 90) && clear >= 1 && sep >= 35 && !away) axialClear = true;
-        const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h) => angDiff(deg2, h) < 70) ? 100 : 0;
-        const score = Math.max(0, 1 - clear) * 1e3 + Math.max(0, 35 - sep) * 30 + (deg2 % 90 ? 180 : 0) + (away ? 1e3 : 0) + hooked + (pairIndex === 0 && target ? angDiff(deg2, want) : -sep * 0.2);
-        if (score < best) {
-          best = score;
-          angle2 = deg2;
+          px.forEach((q, j) => {
+            if (j !== i && !mol.atoms[j].hidden) {
+              const b = ownSymbol(mol, pcs, px, j);
+              for (const dot2 of dots) otherGap = Math.min(otherGap, b ? boxDist(dot2, b) : dist(dot2, q));
+            }
+          });
+          if (ownGap >= otherGap) clear = Math.min(clear, 0);
+          const bondDirs = mol.bonds.filter((b) => b.type !== HBOND2 && b.atoms.includes(i) && !b.atoms.some((j) => mol.atoms[j].hidden)).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
+          const lineDirs = [...bondDirs, ...mol.bonds.filter((b) => b.type === HBOND2 && b.atoms.includes(i) && !(pairIndex === 0 && end && end.atoms.includes(b.atoms[0] === i ? b.atoms[1] : b.atoms[0]))).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]))];
+          const sep = Math.min(180, ...lineDirs.map((b) => angDiff(deg2, b)));
+          const across = bondDirs.some((b) => angDiff(deg2, b) + angDiff(b, want) <= angDiff(deg2, want) + 0.5 && angDiff(deg2, b) > 0.5 && angDiff(b, want) > 0.5);
+          const away = pairIndex === 0 && target && (angDiff(deg2, want) > 90 || across);
+          if (!(deg2 % 90) && clear >= 1 && sep >= 35 && !away) axialClear = true;
+          const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h) => angDiff(deg2, h) < 70) ? 100 : 0;
+          const score = Math.max(0, 1 - clear) * 1e3 + Math.max(0, 35 - sep) * 30 + (deg2 % 90 ? 180 : 0) + (away ? 1e3 : 0) + hooked + (pairIndex === 0 && target ? angDiff(deg2, want) : -sep * 0.2);
+          if (score < best) {
+            best = score;
+            pick2 = deg2;
+            bestClear = clear;
+            pickOpen = !(deg2 % 90) && clear >= 1 && sep >= 35 && !away && !hooked;
+          }
         }
+        if (countBlocks) {
+          angle2 = pick2;
+          firstClear = bestClear;
+        } else if (firstClear < 1 || pickOpen && angDiff(angle2, want) > 45 && angDiff(pick2, want) < angDiff(angle2, want)) angle2 = pick2;
+        if (!digit || firstClear >= 1 && !reacting) break;
       }
       used.push(angle2);
     }
@@ -9861,7 +9921,7 @@ function alignFree(mol, ctx, i) {
   const runs = d.labels.filter((_, k) => d.labelAt[k] && d.labelAt[k][0] === p[0] && d.labelAt[k][1] === p[1]);
   return !runs.length || runs.length === 1 && a.label.length === 1 && runs[0].text === a.label;
 }
-function foreignShort(mol, ctx, job, i) {
+function foreignShort(mol, ctx, job, i, need = 0.5 * L) {
   const speciesOf = (j) => String(job.refs?.[j] ?? "").replace(/:[^:]*$/, "");
   const mine = speciesOf(i);
   if (!mine) return 0;
@@ -9873,7 +9933,7 @@ function foreignShort(mol, ctx, job, i) {
     const s = speciesOf(j);
     if (j !== i && !partners.has(j) && s && s !== mine && !reached.has(s)) for (const q of list) room = Math.min(room, boxGap(part.box, q.box));
   });
-  return Math.max(0, 0.5 * L - room);
+  return Math.max(0, need - room);
 }
 function placeFoldedHydrogens(mol, ctx, job) {
   for (let i = 0; i < mol.atoms.length; i++) {
@@ -9919,10 +9979,10 @@ function keepHydrogenSides(mol, ctx, job) {
       if (was.length && now2.length && !now2.some((m) => was.includes(m))) continue;
       const px = atomPxOf(mol), toward = SIDE_DEG[want] ?? 0;
       if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward) continue;
-      const saved = mol.atoms[i].align;
+      const saved = mol.atoms[i].align, short2 = foreignShort(mol, ctx, job, i, L);
       const fit = (stackable(mol, i) ? ["left", "right", "above", "below"] : ["left", "right"]).find((align) => {
         mol.atoms[i].align = align;
-        return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1;
+        return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short2 + 1e-6;
       });
       mol.atoms[i].align = fit ?? saved;
     }
@@ -10176,7 +10236,7 @@ function routeArrows(mol, ctx, job, seats = []) {
       const j = end.atoms[0];
       return (r.kind !== "atom" || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
     }
-    return r.kind !== "bond" || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) ? 600 : 0;
+    return r.kind !== "bond" || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < 0.2 + BOND_END_EDGE || r.along > 0.8 - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p) => [p[0] / L, -p[1] / L];
   const radial = (n) => Array.from({ length: n }, (_, k) => 2 * Math.PI * k / n);
@@ -10204,6 +10264,15 @@ function routeArrows(mol, ctx, job, seats = []) {
   const problems = [];
   const seatField = seats.length ? new Field(bounds, { boxes: seats.map((b) => pad(b, 2)) }) : null;
   const requests = [...job.curved ?? []];
+  for (let j = 1; j < requests.length; j++) {
+    const b = requests[j];
+    if (b.src.kind !== "atom") continue;
+    const i = requests.findIndex((a, k) => k < j && a.snk.kind === "atom" && a.snk.atoms[0] === b.src.atoms[0]);
+    if (i >= 0) {
+      requests.splice(j, 1);
+      requests.splice(i, 0, b);
+    }
+  }
   if (opts.reverseCurved) requests.reverse();
   for (let i = 0; i < requests.length; i++) for (let j = i + 1; j < requests.length; j++) {
     const a = requests[i], b = requests[j];
@@ -10913,7 +10982,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
     });
     preps.push({ rq, i, cap, sizePx, w, asc, ink: ink2, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k)) });
   }
-  const search = (P, others) => {
+  const search = (P, others, fine = !!opts.repairNumbers) => {
     const { i, w, asc, ink: ink2, si, gaps, maxGap, r0, ownSet, sizePx } = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx])];
     let best = null;
@@ -10923,9 +10992,9 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
       const box = [cx + ink2[0], base + ink2[1], cx + ink2[2], base + ink2[3]];
       return { cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: { fixed: true } };
     }
-    for (let deg2 = 0; deg2 < 360; deg2 += opts.repairNumbers ? 2.5 : 5) {
+    for (let deg2 = 0; deg2 < 360; deg2 += fine ? 2.5 : 5) {
       const ang = gaps.length ? Math.min(...gaps.map((g) => (angDiff(deg2, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
-      for (let r = r0 - (opts.repairNumbers ? 0.4 : 0.25); r <= r0 + (opts.repairNumbers ? 0.9 : 0.6) + 1e-9; r += opts.repairNumbers ? 0.0125 : 0.025) {
+      for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
         const th = deg2 * Math.PI / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
         const adv = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box = [cx + ink2[0], base + ink2[1], cx + ink2[2], base + ink2[3]];
         const rad = ((r - r0) / 0.15) ** 2 * 0.5;
@@ -10995,6 +11064,11 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
       state[j] = sj;
     }
   }
+  if (!opts.repairNumbers) preps.forEach((P, k) => {
+    if (state[k].cost < 100) return;
+    const s = search(P, state.filter((_, j) => j !== k).map((x) => x.box), true);
+    if (s.cost < state[k].cost) state[k] = s;
+  });
   if (dry) return {
     rows: [],
     problems: [],
@@ -11093,7 +11167,7 @@ function paint(mol, ctx) {
   }
   d.labels.forEach((l) => node("text", { x: l.x, y: l.y, transform: labelTurn(l), "font-family": fontStack(l.font ?? style.labelFont), "font-size": l.size, "font-weight": l.bold ? "bold" : void 0, "font-style": l.italic ? "italic" : void 0, fill: l.colour ?? "#000000" }, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((a) => a.kind === "delocalization").flatMap((a) => a.indices));
-  arrows.forEach((a, i) => node("path", { d: toPath(arrowShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
+  arrows.forEach((a, i) => node("path", { d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c) => [c.id, c]));
   for (const c of caps) {

@@ -38,13 +38,13 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | Key | Meaning |
 |---|---|
 | `id` | Short identifier (letters, digits, `_`, `-`); same-panel references need no panel prefix |
-| `title` | Caption below the panel (auto-placed at a uniform height per row) |
+| `title` | Caption below the panel (auto-placed at a uniform height per row, under the lowest structure of the row; the panels of a row are placed so that their middle heights, see [Reaction arrows](#reaction-arrows), are equal; a panel that shares species with panels before it in the row is placed instead at the median of the heights the shared atoms ask for over all those panels, so that the compounds that stay put stay at the same height) |
 | `species` | Molecules, ions, and residues (see [Species](#species)) |
 | `arrows` | Curved arrows: `{"id", "from", "to", "electrons", "bend"}`. Uses atom/bond references, or a two-atom `to` array for a forming bond (see [below](#atom-and-bond-references)). `electrons`: `2` (full head, default) or `1` (fishhook). Optional `bend`: `0.1` to `1.6` (sign selects the curve direction) |
 | `hbonds` | Hydrogen bonds drawn as dotted lines: `[["ser:4", "his:16"]]`. The line starts at the donor's H; if both ends carry an H, list the donor first |
 | `lone_pairs` | Optional explicit reacting lone pairs, e.g., `["ser:3"]`. An omitted lone pair on an arrow-source atom is added automatically. Never draw all lone pairs |
-| `texts` | Text placed at panel coordinates `{"text", "xy": [x, y]}` or relative to an atom `{"text", "near": "species:map", "dir": 300, "dist": 0.8}`. Optional `size` (pt) and `align` (`left`, `center`, `right`, defining whether `xy` is the start, middle, or end; ignored with `near`) |
-| `plus` | Places a `"+"` between two species (`[["product", "bromine"]]` draws `product + bromine`); use only when shown in the source. A free-text `"+"` not between two species triggers a `plus_place` warning |
+| `texts` | Text placed at panel coordinates `{"text", "xy": [x, y]}` or beside an atom `{"text", "near": "species:map"}`. With `near`, give only the atom: the script puts the text on the side of the atom away from the middle of the panel, 0.8 bond length from it (the next free place if that is taken), aligned toward the atom, in two lines when wider than 3 bond lengths (`dir` and `dist` are ignored). An `xy` text wholly below the panel's structures goes on a line under the panel's title, centered with it. Optional `size` (pt) and `align` (`left`, `center`, `right`, defining whether `xy` is the start, middle, or end; ignored with `near`) |
+| `plus` | Places a `"+"` between two species (`[["product", "bromine"]]` draws `product + bromine`); use only when shown in the source. The shorter species of the pair is set at the middle height of the taller one. A free-text `"+"` standing between two species is treated as a plus pair; one not between two species triggers a `plus_place` warning |
 
 For less common panel keys (`eta`, `pseudobonds`, `polyhedron`, `boxes`, `angle_exceptions`), see [more keys](../references/input-more.md#panels).
 
@@ -98,7 +98,7 @@ In the output, `STEREO` lines list the CIP label of each stereocenter and double
 
 ### Reaction arrows
 
-`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow.
+`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The straight arrows of a row, and an arrow coming into a row from the row before it, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
 
 | Key | Meaning |
 |---|---|

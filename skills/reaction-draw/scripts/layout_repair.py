@@ -368,6 +368,16 @@ def _allowed(lay, sid, xy, original):
     return all(layout.dist(xy[m], original[sid][m]) <= HAND_LIMIT + 1e-8 for m in lay.sp[sid]['xy'])
 
 
+def _hand_shape_kept(lay, sid, xy, original):
+    """Hand coordinates that fix only part of a molecule keep their own shape (turned and shifted, not mirrored,
+    within HAND_LIMIT), not their place against the atoms the layout placed: the layout already sets that place.  A
+    molecule placed wholly by hand, or by hand at a single atom, keeps every hand atom within HAND_LIMIT (_allowed)."""
+    hand = [m for m in lay.sp[sid]['xy'] if m in xy]
+    if len(hand) < 2 or len(hand) == len(xy):
+        return _allowed(lay, sid, xy, original)
+    return _fit({m: original[sid][m] for m in hand}, {m: xy[m] for m in hand})[1] <= HAND_LIMIT + 1e-8
+
+
 def _turn(xy, root, side, deg, mirror=False, axis=0.0):
     p = xy[root]
     out = dict(xy)
@@ -1622,3 +1632,152 @@ def seat_satellites(lay):
         for k in ('arrow_chords', 'hbond_panels', 'number_sizes'):
             lay.__dict__.pop(k, None)
         lay.__dict__.update(keep)
+
+
+
+def _letter_shortfall(lay, sid, gap):
+    """How far one species' letters fall short of gap, counted as the letters check counts them: two labels neither
+    bonded to each other nor bonded to one atom, and a label and a bond that ends neither at its atom nor at an atom
+    bonded to it.  The sum of the squared shortfalls (bond lengths)."""
+    mol = lay.mol[sid]
+    _, _, labels, bonds = _species_part(lay, sid)
+    nbr = {sid + ':' + str(mol.map[i]): {sid + ':' + str(mol.map[j]) for j in mol.adj[i]} for i in range(mol.n)}
+    total = 0.0
+    for (ra, a), (rb, b) in itertools.combinations(labels, 2):
+        if rb in nbr[ra] or nbr[ra] & nbr[rb]:
+            continue
+        g = float(_box_gaps(np.array(a, dtype=float), np.array(b, dtype=float)))
+        total += max(0.0, gap - g) ** 2
+    t = np.linspace(0.0, 1.0, 21)
+    for ref, box in labels:
+        for ra, rb, p, q in bonds:
+            if ref in (ra, rb) or ra in nbr[ref] or rb in nbr[ref]:
+                continue
+            g = float(np.min(_pt_box_gaps(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), np.array(box, dtype=float))))
+            total += max(0.0, gap - g) ** 2
+    return total
+
+
+def _crowded_roots(lay, sid, gap):
+    """The atoms whose letters stand closer than gap to another letter or a bond of the same species, and the atoms
+    two bonds around them (a labeled end may collide because its grandparent's branches face inward)."""
+    mol = lay.mol[sid]
+    _, points, labels, bonds = _species_part(lay, sid)
+    near = set()
+    for (ra, a), (rb, b) in itertools.combinations(labels, 2):
+        if _box_gaps(np.array(a, dtype=float), np.array(b, dtype=float)) < gap:
+            near |= {ra, rb}
+    t = np.array([0, .2, .4, .5, .6, .8, 1])
+    for ref, box in labels:
+        for ra, rb, p, q in bonds:
+            if ref in (ra, rb):
+                continue
+            g = _pt_box_gaps(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), np.array(box, dtype=float))
+            if float(np.min(g)) < gap:
+                near.add(ref)
+    ids = {mol.idx[int(r.rsplit(':', 1)[1])] for r in near}
+    for _ in range(2):
+        ids |= {j for i in list(ids) for j in mol.adj[i]}
+    return sorted(ids)
+
+
+def _turned_from_earlier(lay, sid, xy):
+    """0 when molecule sid at xy stands as the same molecule in the nearest earlier panel, up to 1 turned half round,
+    1 mirrored (settle.ORIENT_W's measure); 0 without such a molecule or when the layout keeps no orientation."""
+    if not getattr(lay, 'orient', False) or lay.sp[sid]['panel'] in lay.orient_off:
+        return 0.0
+    ref = lay.earlier(sid)
+    if ref is None:
+        return 0.0
+    maps = [m for m in layout.skeleton_maps(lay.mol[sid], lay.mol[ref]) if m in lay.xy[ref] and m in xy]
+    if len(maps) < 3:
+        return 0.0
+    _, deg, mirrored, _ = layout.orientation({m: xy[m] for m in maps}, {m: lay.xy[ref][m] for m in maps})
+    return 1.0 if mirrored else deg / 180.0
+
+
+def _ring_mirrored(lay, sid, old, new):
+    """Whether a move of molecule sid from old to new mirrors a ring it carries against the same molecule in the
+    nearest earlier panel: the moved atoms that are ring atoms there and here (bond orders aside, so a resonance form
+    keeps its ring), at least 3, stand the earlier way round in old and mirrored in new.  Measured with or without the
+    layout's orientation search."""
+    ref = lay.earlier(sid)
+    if ref is None:
+        return False
+    mol, rmol, there = lay.mol[sid], lay.mol[ref], lay.xy[ref]
+    maps = [m for m in new if m in mol.idx and m in rmol.idx and m in there and mol.in_ring[mol.idx[m]]
+            and rmol.in_ring[rmol.idx[m]] and layout.dist(old[m], new[m]) > 1e-6]
+    if len(maps) < 3:
+        return False
+    there = {m: there[m] for m in maps}
+    mirrored = lambda xy: layout.orientation({m: xy[m] for m in maps}, there)[2]
+    return not mirrored(old) and mirrored(new)
+
+
+def _name_runs(lay, sid):
+    """How far each residue name of species sid falls short of layout.TEXT_APART from an atom label of the species
+    that stands at its height and is not bonded to its atom: the two read on as one string (as place_texts keeps a
+    text from labels at its height).  The sum of the squared shortfalls (bond lengths)."""
+    _, _, labels, _ = _species_part(lay, sid)
+    owners = _name_owners(lay, labels)
+    if not any(owners):
+        return 0.0
+    mol = lay.mol[sid]
+    xy = lay.expanded(sid, lay.xy[sid])
+    total = 0.0
+    for (ref, _), owner in zip(labels, owners):
+        if owner is None:
+            continue
+        m = int(ref.rsplit(':', 1)[1])
+        name = lay.label_box(sid, m, xy, name=True)
+        bonded = {sid + ':' + str(mol.map[j]) for j in mol.adj[mol.idx[m]]}
+        for (other, box), o in zip(labels, owners):
+            if o is None and other not in bonded and min(name[3], box[3]) - max(name[1], box[1]) > 0:
+                total += max(0.0, layout.TEXT_APART - layout._box_gap(name, box)) ** 2
+    return total
+
+
+def untangle_letters(lay):
+    """Layout.run, before the satellites and settle: a species whose letters come closer than the letters check
+    (LETTER_CLEAR_PT) to its own letters or bonds, counted as the check counts them (_letter_shortfall), tries the
+    branch moves of the automatic layout search (_alternatives) before the first drawing; a move is kept only when it
+    lowers that shortfall without a worse geometry, without mirroring a ring against the step before (_ring_mirrored)
+    and without bringing a residue name nearer an atom label at its height (_name_runs), the best first, at most
+    MAX_MOVES.  At a metal only the moves that keep the bond angles (swaps, reflections) are tried."""
+    from iupac_features import METALS
+    gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
+    original = copy.deepcopy(lay.xy)
+    for sid in list(lay.xy):
+        if lay.sp[sid].get('intra_hbonds') or sid not in lay.mol:
+            continue
+        mol = lay.mol[sid]
+        centers = {str(mol.map[i]) for i, a in enumerate(mol.atoms) if a['symbol'] in METALS}
+        for _ in range(MAX_MOVES):
+            before = _letter_shortfall(lay, sid, gap)
+            if before < 1e-9:
+                break
+            geometry = _species_part(lay, sid)[0]
+            roots = _crowded_roots(lay, sid, gap)
+            xy, best = lay.xy[sid], None
+            runs = _name_runs(lay, sid)
+            for candidate, reason in _alternatives(lay, sid, roots):
+                if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
+                    continue
+                if not _hand_shape_kept(lay, sid, candidate, original):
+                    continue
+                if _ring_mirrored(lay, sid, xy, candidate):
+                    continue        # a ring stays the way round it stands in the step before
+                lay.xy[sid] = candidate
+                after = _letter_shortfall(lay, sid, gap)
+                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
+                        and _name_runs(lay, sid) <= runs + 1e-9:
+                    # of moves that leave the same shortfall, the one keeping the way round the molecule stands in the
+                    # nearest earlier panel
+                    turn = _turned_from_earlier(lay, sid, candidate)
+                    if best is None or after < best[0] - 1e-9 or after <= best[0] + 1e-9 and turn < best[3] - 1e-9:
+                        best = (after, candidate, reason, turn)
+            lay.xy[sid] = xy
+            if best is None:
+                break
+            lay.xy[sid] = best[1]
+            lay.notes.append('letters untangled before the first drawing: %s' % best[2])

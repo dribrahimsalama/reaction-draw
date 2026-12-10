@@ -19,7 +19,7 @@ ARROW_GAP = 0.75            # space between a reaction arrow and the drawings on
 ARROW_MIN = 3.0             # shortest reaction arrow
 PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
-TITLE_GAP = 0.85            # from the lowest drawing of a row to the middle of its titles
+TITLE_GAP = 0.8             # from the lowest drawing of a row to the middle of its titles (about 7.5 pt of white above them)
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
                             # panels wrap into rows that fit it, two or more panels to a row
@@ -29,13 +29,35 @@ NEAR_DIST = 1.3             # default distance of a "near" placement of a specie
 TURN_LABELED = False        # True: a labeled chain atom (an imine NH) beside a branched group on a ring atom turns away
                             # as a labeled end atom does (a layout draw_figure.retry_turn tries for a figure whose
                             # letters were drawn too close)
-TEXT_NEAR_GAP = 0.8         # default distance of a "near" text: from the atom to the near edge of the text
+HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
+HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG
+                            # of the atom's open side, from the molecule's other bonds, letters and charge circles
+TEXT_NEAR_GAP = 0.8         # distance of a "near" text: from the atom to the near edge of the text
+TEXT_NEAR_CLOSE = 0.5       # a closer distance a "near" name also tries, after TEXT_NEAR_GAP (a residue name beside its
+                            # crowded alpha carbon)
+TEXT_MISREAD = 0.5          # a "near" name this much nearer (bond lengths) another atom's letters than its own atom is
+                            # avoided, as it reads as that atom's name
+TEXT_FOLD = 3.0             # a "near" text wider than this (bond lengths) may be folded into two lines at the space
+                            # nearest its middle (fold_text), when that places it better than one line
+TEXT_FOLD_SLACK = 1          # two lines win over one only when they stand more than this many steps (15 degrees or a
+                            # distance) nearer the asked place, or freer
+TEXT_LINE = 1.2             # baseline to baseline of a text's lines, per em (Octet's caption LINE)
 TEXT_APART = 0.8            # white space kept between two names of different molecules (texts, residue names), so
                             # that each reads as its own molecule's (check_rules.TEXT_APART_BONDS is the failing limit)
 FORM_FOLD = 2.5             # a bond formed inside one molecule whose atoms stand farther apart (bond lengths) is folded
 FORM_NEAR = 2.0             # to bring them this near (fold_forming)
+REGULAR_SPARE = 0.1         # bonds: white kept beyond SPECIES_GAP, and ...
+LINE_CLEAR = 0.5            # ... between a letter and a dotted line, when a chain is redrawn at 120 degrees after settle
+                            # (Layout.fit_intra_hbonds)
+RESETTLE_MOVE = 1.0         # bonds: the most another molecule may move when the panel then settles again (Layout._run)
 CAP = 0.716                 # cap height of Arial per em
+DESCENT = 0.21              # depth of Arial's descenders (g, j, p, q, y) per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
+SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
+LINE_SHOW, LINE_DOT = 0.6, 0.25   # two-label bonds (bonds): the page lengthens one until LINE_SHOW of line shows when an
+                            # arrow uses it or its line would read as a dot (adapter.ts lengthenLabelBonds)
+LABEL_CUT = 1.0 / 3         # how much of a two-label bond each label hides with its gap (bonds; 4.8 pt of line shows on
+                            # most 14.4 pt two-label bonds at 10 pt)
 
 # Arial (= Helvetica, Liberation Sans) advance widths per 1000 em, ASCII
 _ARIAL = dict(zip(' !"#$%&\'()*+,-./', (278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278)))
@@ -66,7 +88,22 @@ def ang(dx, dy):
 HAND_LENGTH_FAR = 0.6      # bonds: hand coordinates this far from one bond apart are repaired (place) ...
 HAND_COLLAPSE_DEG = 60     # ... or 0.25 bond off with a bond angle at either atom under this (a squeezed-in atom); a
                            # long bond kept on purpose with standard angles (a 1.5-bond acyl carbon) stays as given
+METAL_LINE = 0.5           # bonds: line a hand-placed one-atom end far from its metal keeps between the two labels
+LABEL_GAP = 0.08           # ... with this much white beside each label box
 HAND_REPAIR_ELEMENTS = {'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'}
+SNAP_CLEAR = 0.9           # bonds: an end group turned by snap_substituents keeps this far (or as far as it stood) from every other atom
+ORIENT_GAIN = 0.5          # bonds: hand coordinates of a molecule drawn turned against the same molecule in an earlier
+                           # panel give way to that earlier drawing (Layout.align_hand) when it fits this much nearer (RMS),
+ORIENT_DEG = 45.0          # ... and the turn is a mirror image or larger than this
+ORIENT_TURN = 60.0         # place_by_contact: score of a molecule turned half round, or mirrored, against its drawing
+                           # in an earlier panel (a written label beside a vertical root bond costs 40, a bond short of
+                           # white 300)
+ORIENT_SLACK = 1e-6        # a panel whose settle estimate (settle._whole without the orientation term, with the residue
+                           # names' white) grows by more than this when it keeps the way round of the other panels is
+                           # laid out as given (Layout.run)
+ORIENT_TRIES = 8           # layouts the search lays out beyond the layout as given (two ways per panel, panels in order)
+ORIENT_WHOLE_GAIN = 0.1    # turn_whole: the least drop of the panel's turn count (1 per mirrored molecule, turn/180 else)
+HAND_STEP = 30.0           # turn_whole: a panel turns by multiples of this (the hexagonal lattice stays one)
 
 
 def adiff(a, b):
@@ -103,6 +140,17 @@ def near_candidates(direction, d):
     return dirs, [d, d + 0.4, d + 0.8, d + 1.2]
 
 
+def fold_text(text, size_pt, bond_pt):
+    """A text wider than TEXT_FOLD in two lines, broken at the space nearest its middle (never inside a {...} markup)."""
+    from specutil import plain_text as plain
+    total = text_width(plain(text), size_pt, bond_pt)
+    spaces = [i for i, ch in enumerate(text) if ch == ' ' and text[:i].count('{') == text[:i].count('}')]
+    if '\n' in text or total <= TEXT_FOLD or not spaces:
+        return text
+    i = min(spaces, key=lambda i: abs(text_width(plain(text[:i]), size_pt, bond_pt) - total / 2.0))
+    return text[:i] + '\n' + text[i + 1:]
+
+
 def rigid_fit(old, new):
     """The turn (or mirror image) and shift that carries the points old onto new, as a function of one point."""
     ms = list(old)
@@ -119,6 +167,13 @@ def rigid_fit(old, new):
         if best is None or err < best[0] - 1e-6:
             best = (err, go)
     return best[1]
+
+
+def _seg_dist(p, a, b):
+    """Distance from point p to segment a-b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy or 1.0)))
+    return dist(p, (a[0] + t * dx, a[1] + t * dy))
 
 
 def _box_gap(a, b):
@@ -464,13 +519,14 @@ def _stereo_drawn(mol, pos):
     return _cip_double_bonds(m)
 
 
-def depict(sp, force_rdkit=False):
-    """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps)."""
+def depict(sp, force_rdkit=False, chain=False):
+    """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps).  chain:
+    an open chain drawn as a zigzag even with a hydrogen bond inside it (Layout.fit_intra_hbonds)."""
     mol = Mol(sp)
     if mol.n == 1:
         return {mol.map[0]: (0.0, 0.0)}, [mol.map[0]]
     intra = [(mol.idx[a], mol.idx[b]) for a, b in sp.get('intra_hbonds') or [] if a in mol.idx and b in mol.idx]
-    if not mol.ring_bonds and not intra:
+    if not mol.ring_bonds and (not intra or chain):
         want = _stereo_wanted(mol)
         best = None
         for phase in (1, -1):
@@ -535,10 +591,14 @@ def depict(sp, force_rdkit=False):
     return {mol.map[i]: (x - x0, y - y0) for i, (x, y) in pos.items()}, [mol.map[i] for i in path]
 
 
-def iupac_positions(mol, positions, kept=()):
+def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
     """IUPAC GR-4: move acyclic branches rigidly; do not distort a ring to place a substituent.  kept: four-bond atoms
     carried over from the previous panel, left as they stand when their bonds already form the 60/60/120/120 layout with
-    a terminal bond horizontal or vertical (what the four_bond check asks)."""
+    a terminal bond horizontal or vertical (what the four_bond check asks).  crowded: {index: (x, y)} -> how far the
+    molecule's letters fall short of the letters check; a labeled chain atom on a ring atom turns away from its branched
+    neighbour (as under TURN_LABELED) when that lowers it.  blocked: {index: (x, y)} -> how far the lanes of the curved
+    arrows' heads into the molecule fall short of HEAD_ROOM; at the same letters, the two branches may then also stand
+    120 degrees apart."""
     import stereochemistry
     pos = dict(positions)
 
@@ -688,11 +748,31 @@ def iupac_positions(mol, positions, kept=()):
                 # a labeled end atom (NH3+) beside a branched group (CO2-): its label would meet the group's labels,
                 # so it turns 30 degrees away (legibility first, GR-4.2.3); a labeled chain atom (an imine NH) too
                 # under TURN_LABELED
+                turned, wide = list(angles), None
                 for k, j in enumerate(exo):
-                    if mol.labeled(j) and (len(mol.adj[j]) == 1 or TURN_LABELED and len(mol.adj[j]) == 2) \
-                            and len(mol.adj[exo[1 - k]]) >= 3:
-                        away = 1 if (angles[k] - angles[1 - k]) % 360 < 180 else -1
-                        angles[k] = (angles[k] + 30 * away) % 360
+                    if mol.labeled(j) and len(mol.adj[j]) in (1, 2) and len(mol.adj[exo[1 - k]]) >= 3:
+                        away = 1 if (turned[k] - turned[1 - k]) % 360 < 180 else -1
+                        turned[k] = (turned[k] + 30 * away) % 360
+                        wide = list(turned)
+                        wide[1 - k] = (wide[1 - k] - 30 * away) % 360
+                        if len(mol.adj[j]) == 1 or TURN_LABELED:
+                            angles[k] = turned[k]
+                if turned != angles and crowded is not None:
+                    # without TURN_LABELED, the chain atom turns only when the 60-degree fan leaves letters too close
+                    def scored(option):
+                        for j, degree in zip(exo, option):
+                            move(i, j, degree)
+                        return crowded(pos), blocked(pos) if blocked is not None else 0.0
+                    fan, turn = scored(angles), scored(turned)
+                    chosen = (turn, turned) if turn[0] < fan[0] - 1e-9 else (fan, angles)
+                    if wide is not None and blocked is not None and chosen[0][1] > 1e-9:
+                        # the branched neighbour turns 30 degrees away too (120 degrees apart, as a hand drawing often
+                        # stands) when that clears a curved arrow's head lane the chosen layout leaves crowded, with no
+                        # more letter shortfall
+                        spread_out = scored(wide)
+                        if spread_out[0] <= chosen[0][0] + 1e-9 and spread_out[1] < chosen[0][1] - 1e-9:
+                            chosen = (spread_out, wide)
+                    angles = chosen[1]
             for j, degree in zip(exo, angles):
                 move(i, j, degree)
     # A forced exterior bisector can expose an old folded branch. Reflect whole
@@ -809,6 +889,38 @@ def iupac_stereobonds(mol, xy, styles):
     return result
 
 
+def skeleton_maps(mol, omol):
+    """The maps whose atom has the same element and the same bonds (neighbor maps and orders) in both molecules: the
+    part of a molecule that a reaction step leaves as it was."""
+    bonds = lambda g, k: {(g.map[x], g.order[frozenset((k, x))]) for x in g.adj[k]}
+    return [m for m in mol.map if m in omol.idx and mol.atoms[mol.idx[m]]['symbol'] == omol.atoms[omol.idx[m]]['symbol']
+            and bonds(mol, mol.idx[m]) == bonds(omol, omol.idx[m])]
+
+
+def orientation(old, new, mirror_ok=True):
+    """How points old {key: (x, y)} stand against new (the same keys), up to a shift: (RMS left after the best turn,
+    or mirror image and turn, when mirror_ok; that turn in degrees, 0-180; whether it is a mirror image; RMS as they
+    stand).  Points almost on one line are never called mirrored."""
+    ks = list(old)
+    cx, cy = sum(old[k][0] for k in ks) / len(ks), sum(old[k][1] for k in ks) / len(ks)
+    nx, ny = sum(new[k][0] for k in ks) / len(ks), sum(new[k][1] for k in ks) / len(ks)
+    A = [(old[k][0] - cx, old[k][1] - cy) for k in ks]
+    B = [(new[k][0] - nx, new[k][1] - ny) for k in ks]
+    sa, sb = sum(x * x + y * y for x, y in A), sum(x * x + y * y for x, y in B)
+    xx = sum(x * x for x, _ in A) - sum(y * y for _, y in A)
+    xy2 = 2 * sum(x * y for x, y in A)
+    flat = math.hypot(xx, xy2) > 0.9 * sa               # the spread across is under about a fifth of the length
+    best = None
+    for f in ((1, -1) if mirror_ok and not flat else (1,)):
+        a = sum(p[0] * q[0] + f * p[1] * q[1] for p, q in zip(A, B))
+        b = sum(p[0] * q[1] - f * p[1] * q[0] for p, q in zip(A, B))
+        res = math.sqrt(max(0.0, sa + sb - 2 * math.hypot(a, b)) / len(ks))
+        if best is None or res < best[0] - 1e-9:
+            best = (res, abs(math.degrees(math.atan2(b, a))), f == -1)
+    kept = math.sqrt(sum((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 for p, q in zip(A, B)) / len(ks))
+    return best + (kept,)
+
+
 def transform(pos, rot=0.0, mirror=False, flip=None):
     """Turn a {key: (x, y)} shape by rot degrees (counterclockwise on the page) after mirroring it up-down (mirror)
     and/or applying flip ('x' left-right, 'y' up-down, 'xy')."""
@@ -879,13 +991,99 @@ def straighten(mol, pos, key=None):
 
 
 # ------------------------------------------------------------------------------------------ the figure
+_ORIENT_CHOICE = collections.OrderedDict()     # input -> the ways the search chose (Layout.run)
+
+
+def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=()):
+    """Layout.fold_chain on the coordinates xy ({map: (x, y)}) of molecule mol; hand: maps that do not move; stiff:
+    atom indices nothing pivots at."""
+    acc = path[-1]
+    def reflect(xy, idxs, p, q):
+        (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
+        ux, uy = qx - px, qy - py
+        n2 = ux * ux + uy * uy or 1.0
+        out = dict(xy)
+        for k in idxs:
+            x, y = xy[mol.map[k]]
+            t = ((x - px) * ux + (y - py) * uy) / n2
+            out[mol.map[k]] = (2 * (px + t * ux) - x, 2 * (py + t * uy) - y)
+        return out
+    def turn(xy, idxs, r, deg):
+        c = xy[mol.map[r]]
+        out = dict(xy)
+        moved = transform({mol.map[k]: (xy[mol.map[k]][0] - c[0], xy[mol.map[k]][1] - c[1]) for k in idxs}, deg)
+        out.update({m: (c[0] + x, c[1] + y) for m, (x, y) in moved.items()})
+        return out
+    def fixed(e):
+        return e in mol.ring_bonds or rigid_double and mol.order.get(e, 1) >= 2
+    def changes(xy, k):
+        r, toward, back = path[k], path[k - 1], path[k + 1]
+        if r in stiff:
+            return []
+        beyond = [i for i in mol.subtree(r, back) if i != r]
+        if acc in beyond or fixed(frozenset((r, back))):
+            return []
+        branch = mol.subtree(toward, r)
+        cands = [reflect(xy, beyond, r, back)]
+        if acc not in branch and not fixed(frozenset((r, toward))):
+            cands += [reflect(xy, branch, r, back), turn(xy, branch, r, 120), turn(xy, branch, r, -120)]
+        return cands
+    xy = dict(xy)
+    best = score(xy)
+    start = best
+    level, seen = [xy], set()
+    for _ in range(depth):
+        nxt = []
+        for here in level:
+            for k in range(1, len(path) - 1):
+                for cand in changes(here, k):
+                    key = tuple(sorted((m, round(q[0], 3), round(q[1], 3)) for m, q in cand.items()))
+                    if key in seen or any(dist(cand[m], here[m]) > 1e-6 for m in hand):
+                        continue
+                    seen.add(key)
+                    nxt.append(cand)
+                    s_ = score(cand)
+                    if s_ < best - 1e-6:
+                        best, xy = s_, cand
+        level = nxt
+    for _ in range(4):
+        improved = False
+        for k in range(1, len(path) - 1):
+            for cand in changes(xy, k):
+                if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
+                    continue
+                s_ = score(cand)
+                if s_ < best - 1e-6:
+                    best, xy, improved = s_, cand, True
+        if not improved:
+            break
+    return xy if best < start - 1e-6 else None
+
+
+def _spec_key(spec):
+    """The input as the search reads it: its panels and molecules (hand coordinates and all), and the layout settings
+    the drawing's retries change are left out on purpose (they keep the chosen ways)."""
+    import hashlib
+    return hashlib.sha1(repr((spec.get('name'), spec['panels'], sorted(
+        (k, sorted((kk, repr(vv)) for kk, vv in v.items())) for k, v in spec['species_by_id'].items()))).encode()).hexdigest()
+
+
 class Layout(object):
-    def __init__(self, spec):
+    def __init__(self, spec, orient=True, orient_off=(), whole=()):
         self.spec = spec
         self.style = spec['style']
         self.panels = spec['panels']
         self.pidx = {p['id']: k for k, p in enumerate(self.panels)}
-        self.sp = spec['species_by_id']
+        self.sp = dict(spec['species_by_id'])      # align_hand replaces entries of this copy, not of the spec
+        self.orient = orient            # the same molecule kept the way round it stands in earlier panels ...
+        self.orient_off = set(orient_off)   # ... except in these panels (run: where keeping it made the estimate worse)
+        self.whole = set(whole)         # panels turned as one piece once placed (turn_whole), not molecule by molecule
+        self.orient_used = False
+        self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
+        self.plus_text = set()          # (panel, text index) of a free "+" text the layout draws as a plus pair
+        self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
+        self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
+        self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
         self.xy = {}                    # sid -> {map: (x, y)} in its panel's frame
         self.chain = {}                 # sid -> main chain maps
@@ -964,9 +1162,9 @@ class Layout(object):
                 boxes += b
         return pts, boxes + self.hbond_line_boxes(pid, skip)
 
-    def shortfall(self, sid, xy, other, pads=False, skip=()):
-        """Sum of squares of how much species sid at xy falls short of SPECIES_GAP from the ink other (panel_ink)."""
-        g = SPECIES_GAP
+    def shortfall(self, sid, xy, other, pads=False, skip=(), gap=SPECIES_GAP):
+        """Sum of squares of how much species sid at xy falls short of gap (SPECIES_GAP) from the ink other (panel_ink)."""
+        g = gap
         pts, boxes = self.ink(sid, xy, pads, skip)
         if not pts and not boxes:        # a lone atom that is a hydrogen bond's end: nothing left to keep apart
             return 0.0
@@ -1028,9 +1226,42 @@ class Layout(object):
             out[frozenset((mol.map[i], mol.map[j]))] = (mol.map[move], mol.map[other], {mol.map[k] for k in side})
         return out
 
+    def arrow_bonds(self, sid):
+        """Bonds of sid (frozensets of maps) that a curved arrow of its panel starts from or ends at."""
+        out = set()
+        for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']:
+            for e in (ar['from'], ar['to']):
+                if e['sid'] == sid and e['atom2'] is not None:
+                    out.add(frozenset((e['atom'], e['atom2'])))
+        return out
+
     def expanded(self, sid, xy):
-        """Collision and panel measurements use the actual, unextended coordinates."""
-        return dict(xy)
+        """Collision and panel measurements see each two-label bond as the drawing page draws it: a bond that a curved
+        arrow uses, or whose line would read as a dot, grows until LINE_SHOW of line shows, the side in self.moves
+        moving out along the bond (adapter.ts lengthenLabelBonds)."""
+        out = dict(xy)
+        used = None
+        for e, (move, other, side) in self.moves[sid].items():
+            if move not in xy or other not in xy:
+                continue
+            dx, dy = xy[move][0] - xy[other][0], xy[move][1] - xy[other][1]
+            length = math.hypot(dx, dy)
+            if length < 1e-6:
+                continue
+            ux, uy = dx / length, dy / length
+            visible = length - 2 * LABEL_CUT
+            if visible >= LINE_SHOW:
+                continue
+            if visible >= LINE_DOT:
+                if used is None:
+                    used = self.arrow_bonds(sid)
+                if e not in used:
+                    continue
+            grow = LINE_SHOW - max(visible, 0.0)
+            for m in side:
+                if m in out:
+                    out[m] = (out[m][0] + ux * grow, out[m][1] + uy * grow)
+        return out
 
     def points_of(self, sid, xy):
         mol = self.mol[sid]
@@ -1075,6 +1306,28 @@ class Layout(object):
             if dx <= 0:
                 return (x + 0.15, y - h / 2, x + 0.15 + w, y + h / 2)
             return (x - 0.15 - w, y - h / 2, x - 0.15, y + h / 2)
+        # a +1 or -1 charge drawn without a circle: the drawing writes its sign at the end of the label's line, past the H
+        # of an HnX label, or across from stacked H (about 4 pt and a small gap)
+        sign = SIGN_ROOM if (kind == 'atom' and abs(a['charge']) == 1 and not specutil._is_monatomic_ion(self.sp[sid], a)
+                             and not a.get('radical') and not self.spec.get('drawing', {}).get('charge_circles', True)) else 0.0
+        drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]] if not mol.atoms[j].get('hidden_h')]
+        if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
+                and abs(sum((p[1] - y) / dist(p, (x, y)) for p in drawn)) \
+                > abs(sum((p[0] - x) / dist(p, (x, y)) for p in drawn)) * math.tan(math.radians(70)):
+            # a label written H first (HN) whose drawn bonds point steeply: the drawing page keeps the H before the
+            # symbol unless a bond lies within 45 degrees of it, and then writes it on the first side 45 degrees or more
+            # from every drawn bond, in the order right, above, below (adapter.ts placeFoldedHydrogens), the sign across
+            # from stacked H (render.ts signSpot)
+            def clear(u):
+                return all((p[0] - x) * u[0] + (p[1] - y) * u[1] < math.cos(math.radians(45)) * dist(p, (x, y)) for p in drawn)
+            if not clear((-1, 0)):
+                if clear((1, 0)):
+                    return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
+                hw = max(text_width(a['symbol'], size, self.style['bond_length_pt']),
+                         label_width(plain.replace(a['symbol'], '', 1), size, self.style['bond_length_pt']))
+                if clear((0, -1)):
+                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
+                return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
         if kind == 'atom' and a['symbol'] != 'H' and plain.startswith(a['symbol'] + 'H') and len(nbrs) >= 2:
             # Octet stacks the H of a label (NH) above or below the symbol when its two or more bonds point steeply
             # down or up (render.ts: steeper than 70 degrees from horizontal)
@@ -1084,11 +1337,155 @@ class Layout(object):
                 sym = text_width(a['symbol'], size, self.style['bond_length_pt'])
                 hw = max(sym, label_width(plain.replace(a['symbol'], '', 1), size, self.style['bond_length_pt']))
                 if vy > 0:                         # bonds go down: the H on top
-                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low)
-                return (x - hw / 2, y - h / 2 - 0.05, x + hw / 2, y + h / 2 + 1.25 * h + low)
+                    return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
+                return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
         if plain[:1] == 'H' and a['symbol'] != 'H' and kind == 'atom' or (kind == 'abbrev' and dx > 0.25):
-            return (x + first / 2 - w, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
-        return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w, y + h / 2 + 0.05 + low)
+            return (x + first / 2 - w - sign, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
+        return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
+
+    def letter_shortfall(self, sid, xy):
+        """layout_repair._letter_shortfall of species sid laid out at xy (its maps -> points), at LETTER_CLEAR_PT."""
+        import check_rules
+        from layout_repair import _letter_shortfall
+        had, was = sid in self.xy, self.xy.get(sid)
+        self.xy[sid] = xy
+        try:
+            return _letter_shortfall(self, sid, check_rules.LETTER_CLEAR_PT / self.style['bond_length_pt'])
+        finally:
+            if had:
+                self.xy[sid] = was
+            else:
+                del self.xy[sid]
+
+    def head_lane_shortfall(self, sid, xy):
+        """How far the lanes of this panel's curved arrows into atoms of species sid laid out at xy fall short of HEAD_ROOM
+        (bonds; squared, summed over heads): the widest lane HEAD_LANE out from the atom within HEAD_BESIDE_DEG of the
+        middle of its widest gap between bonds, clear of the species' other bonds, other letters and the circle a +1 or
+        -1 label takes on any side (settle.CIRCLE_OFF + CIRCLE_HALF beyond its box; the atom's own circle steps aside)."""
+        import settle
+        from check_rules import HEAD_BESIDE_DEG
+        from layout_repair import _ends
+        mol = self.mol[sid]
+        heads = {t['atom'] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows'] for t in _ends(ar['to'])
+                 if t['sid'] == sid and t.get('atom2') is None and t['atom'] in mol.idx}
+        if not heads:
+            return 0.0
+        had, was = sid in self.xy, self.xy.get(sid)
+        self.xy[sid] = xy
+        try:
+            full = self.expanded(sid, xy)
+            boxes = {m: self.label_box(sid, m, full) for m in full if m in mol.idx and mol.labeled(mol.idx[m])}
+        finally:
+            if had:
+                self.xy[sid] = was
+            else:
+                del self.xy[sid]
+        circled = self.spec.get('drawing', {}).get('charge_circles', True)
+        grow = settle.CIRCLE_OFF + settle.CIRCLE_HALF
+
+        def box_gap(p, b, pad):
+            return math.hypot(max(b[0] - pad - p[0], 0, p[0] - b[2] - pad), max(b[1] - pad - p[1], 0, p[1] - b[3] - pad))
+
+        def seg_gap(p, a, b):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy or 1)))
+            return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+        total = 0.0
+        for m in heads:
+            i, o = mol.idx[m], full[m]
+            if not mol.adj[i]:
+                continue
+            start, size = max(gaps([ang(full[mol.map[j]][0] - o[0], full[mol.map[j]][1] - o[1]) for j in mol.adj[i]]),
+                              key=lambda g: g[1]) if len(mol.adj[i]) > 1 else \
+                ((ang(full[mol.map[mol.adj[i][0]]][0] - o[0], full[mol.map[mol.adj[i][0]]][1] - o[1]) + 180) % 360, 0.0)
+            middle = start + size / 2
+            obstacles = []
+            for k in range(mol.n):
+                km = mol.map[k]
+                if km != m and km in boxes:
+                    pad = grow if circled and abs(mol.atoms[k]['charge']) == 1 else 0.0
+                    obstacles.append(lambda p, b=boxes[km], pad=pad: box_gap(p, b, pad))
+            for e in mol.order:
+                if i not in e:
+                    a, b = (full[mol.map[k]] for k in e)
+                    obstacles.append(lambda p, a=a, b=b: seg_gap(p, a, b))
+            room = 0.0
+            for off in range(-HEAD_BESIDE_DEG, HEAD_BESIDE_DEG + 1, 5):
+                u = vec(middle + off)
+                lane = min([9.0] + [f(add(o, (u[0] * s, u[1] * s))) for s in
+                                    [HEAD_LANE[0] + (HEAD_LANE[1] - HEAD_LANE[0]) * n / 7 for n in range(8)] for f in obstacles])
+                room = max(room, lane)
+            total += max(0.0, HEAD_ROOM - room) ** 2
+        return total
+
+    def inner_arrows(self, sid):
+        """[(tail maps, head map)] of this panel's curved arrows from an atom or a bond of species sid to an atom of it."""
+        mol = self.mol[sid]
+        out = []
+        for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']:
+            t, e = ar['from'], ar['to']      # the head's atom (a forming bond lists both its atoms as members)
+            if not t.get('members') and t.get('sid') == sid and e.get('sid') == sid and e.get('atom2') is None \
+                    and e.get('atom') in mol.idx and t.get('atom') in mol.idx and t.get('atom2') in (None, *mol.idx):
+                out.append(([m for m in (t['atom'], t.get('atom2')) if m is not None], e['atom']))
+        return out
+
+    def head_way_crossings(self, sid, xy, arrows=None):
+        """How many bonds of species sid laid out at xy cross the straight way from the tail to the head of its curved
+        arrows inside it (inner_arrows; bonds at either end not counted): each makes the arrow run around it."""
+        mol = self.mol[sid]
+
+        def side(p, q, r):
+            return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        count = 0
+        for tail, head in self.inner_arrows(sid) if arrows is None else arrows:
+            a = xy[tail[0]] if len(tail) == 1 else ((xy[tail[0]][0] + xy[tail[1]][0]) / 2, (xy[tail[0]][1] + xy[tail[1]][1]) / 2)
+            b = xy[head]
+            for e in mol.order:
+                if {mol.map[k] for k in e} & (set(tail) | {head}):
+                    continue
+                c, d = (xy[mol.map[k]] for k in e)
+                if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0:
+                    count += 1
+        return count
+
+    def head_facing(self, sid, xy):
+        """A curved arrow inside species sid from an atom (or bond) to an end atom (the H a base takes) whose straight
+        way crosses a bond of the molecule (head_way_crossings): the head stands on the far side of its own atom's
+        bond, and the arrow must run round it, where the head's neighbours crowd it.  The acyclic branch that holds
+        both ends is turned over at its root bond, so that the tail and the head trade sides (the upper one comes
+        below), when that lowers the molecule's letter shortfall with no narrower head lanes; the best such branch is
+        kept.  The reflection keeps E/Z (a single bond on its axis) and the wedges are chosen afterwards; branches with
+        hand-placed atoms or ring atoms stay."""
+        mol = self.mol[sid]
+        hand = {mol.idx[m] for m in self.sp[sid]['xy'] if m in mol.idx}
+        blocked = [(tail, head) for tail, head in self.inner_arrows(sid) if len(mol.adj[mol.idx[head]]) == 1
+                   and self.head_way_crossings(sid, xy, [(tail, head)])]
+        if not blocked:
+            return xy
+        now, best = (self.letter_shortfall(sid, xy), self.head_lane_shortfall(sid, xy)), None
+        for tail, head in blocked:
+            ends = {mol.idx[m] for m in tail} | {mol.idx[head]}
+            for c in range(mol.n):
+                for r in mol.adj[c]:
+                    side = mol.subtree(c, r)
+                    if r in side or not ends <= set(side) or hand.intersection(side) \
+                            or any(mol.in_ring[k] for k in side) or mol.order[frozenset((r, c))] != 1:
+                        continue
+                    p, q = xy[mol.map[r]], xy[mol.map[c]]
+                    length = dist(p, q)
+                    ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+                    turned = dict(xy)
+                    for k in side:
+                        x, y = xy[mol.map[k]][0] - p[0], xy[mol.map[k]][1] - p[1]
+                        projection = x * ux + y * uy
+                        turned[mol.map[k]] = (p[0] + 2 * projection * ux - x, p[1] + 2 * projection * uy - y)
+                    score = (self.letter_shortfall(sid, turned), self.head_lane_shortfall(sid, turned))
+                    if score[0] < now[0] - 1e-9 and score[1] <= now[1] + 1e-9 and (best is None or score < best[0]):
+                        best = (score, turned)
+        if best is None:
+            return xy
+        self.notes.append('%s: the branch holding both ends of a curved arrow turned over (tail and head trade sides)' % sid)
+        return best[1]
 
     def bbox(self, sids):
         xs, ys = [], []
@@ -1101,6 +1498,75 @@ class Layout(object):
         return (min(xs), min(ys), max(xs), max(ys)) if xs else (0.0, 0.0, 0.0, 0.0)
 
     # ---- placement
+    def hbond_crossings(self, pid):
+        """How many (dotted line, bond) pairs of the panel cross, the bond not sharing an atom with the line."""
+        panel = self.panels[self.pidx[pid]]
+        segs = []
+        for key in panel['species']:
+            sid = '%s.%s' % (pid, key)
+            if sid in self.xy:
+                mol = self.mol[sid]
+                segs += [((sid, mol.map[i]), (sid, mol.map[j])) for i, j in map(tuple, mol.order)]
+        def side(o, a, b):
+            return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        out = 0
+        for a, b in panel['hbonds']:
+            ea, eb = (a['sid'], a['atom']), (b['sid'], b['atom'])
+            if a['sid'] not in self.xy or b['sid'] not in self.xy:
+                continue
+            p, q = self.xy[a['sid']][a['atom']], self.xy[b['sid']][b['atom']]
+            for u, v in segs:
+                if {u, v} & {ea, eb}:
+                    continue
+                r, t = self.xy[u[0]][u[1]], self.xy[v[0]][v[1]]
+                out += side(p, q, r) * side(p, q, t) < 0 and side(r, t, p) * side(r, t, q) < 0
+        return out
+
+    @staticmethod
+    def _bridge_dirs(mol, xy, at, other):
+        p = xy[mol.map[at]]
+        return [ang(xy[mol.map[k]][0] - p[0], xy[mol.map[k]][1] - p[1]) for k in mol.adj[at] if k != other]
+
+    def _bridge_dev(self, mol, xy, anchor, free, seat):
+        """The largest deviation from 120 degrees of the bond angles at a bridge's anchor and free atom (a chain atom
+        with two or three bonds, not on a ring and not linear) with the free atom at the seat (degrees) from the anchor
+        and its branch moved with it."""
+        worst = 0.0
+        for at, other, d in ((free, anchor, (seat + 180) % 360), (anchor, free, seat)):
+            if mol.in_ring[at] or len(mol.adj[at]) not in (2, 3) or mol.is_linear(at):
+                continue
+            ds = sorted(self._bridge_dirs(mol, xy, at, other) + [d])
+            spans = [(ds[(k + 1) % len(ds)] - ds[k]) % 360 for k in range(len(ds))]
+            if len(ds) == 2:
+                spans = [min(spans)]
+            worst = max([worst] + [abs(s - 120) for s in spans])
+        return worst
+
+    def _bridge_seats(self, mol, xy, anchor, free):
+        """Seats (directions from the anchor) where the free atom's bonds, or the anchor's, take standard angles."""
+        seats = []
+        for at, flip in ((free, 180), (anchor, 0)):
+            ds = self._bridge_dirs(mol, xy, at, anchor if at == free else free)
+            if len(ds) == 1:
+                turns = (180,) if mol.is_linear(at) else (120, -120)
+                seats += [(ds[0] + t + flip) % 360 for t in turns]
+            elif len(ds) >= 2:
+                start, size = max(gaps(ds), key=lambda g: g[1])
+                seats.append((start + size / 2 + flip) % 360)
+        return seats
+
+    def _bridge_clear(self, mol, xy, anchor, free, branch, seat):
+        """The branch moved to the seat stands no nearer to the rest of the molecule than it does now (and at least
+        0.75 bonds, bonded atoms aside)."""
+        o, e = xy[mol.map[anchor]], xy[mol.map[free]]
+        t = add(o, vec(seat))
+        shift = (t[0] - e[0], t[1] - e[1])
+        rest = [i for i in range(mol.n) if i not in branch]
+        def least(s):
+            return min([dist(add(xy[mol.map[i]], s), xy[mol.map[j]]) for i in branch for j in rest
+                        if j not in mol.adj[i]] or [9.0])
+        return least(shift) >= min(0.75, least((0.0, 0.0))) - 1e-9
+
     def place(self, sid, xy):
         sp = self.sp[sid]
         if sp.get('geometry'):
@@ -1131,11 +1597,31 @@ class Layout(object):
                 continue
             origin, end = xy[mol.map[anchor]], xy[mol.map[free]]
             length = dist(origin, end)
-            if length < 1e-8 or abs(length - 1) <= 1e-4:
+            if length < 1e-8:
                 continue
-            shift = ((end[0] - origin[0]) * (1 / length - 1), (end[1] - origin[1]) * (1 / length - 1))
-            for i in branch:
-                xy[mol.map[i]] = add(xy[mol.map[i]], shift)
+            # a branch holding a ring keeps its way round, and the bridge takes the seat that leaves the bond angles at
+            # its two atoms nearest 120 degrees (the larger deviation of the two), when that is nearer than where it
+            # stands (a hand-placed phosphate on a depicted ring's CH2-O arm); a smaller hand-placed side without a
+            # ring steps to it, so that the depicted part keeps its place, else the branch does
+            here = ang(end[0] - origin[0], end[1] - origin[1])
+            best = (self._bridge_dev(mol, xy, anchor, free, here), 0, here)
+            if any(frozenset((i, j)) in mol.ring_bonds for i in branch for j in mol.adj[i]):
+                for k, seat in enumerate(self._bridge_seats(mol, xy, anchor, free)):
+                    cand = (self._bridge_dev(mol, xy, anchor, free, seat), k + 1, seat)
+                    if cand[0] < best[0] - 1.0 and self._bridge_clear(mol, xy, anchor, free, branch, seat):
+                        best = min(best, cand)
+            if best[1] == 0 and abs(length - 1) <= 1e-4:
+                continue
+            target = add(origin, vec(best[2]))
+            shift = (target[0] - end[0], target[1] - end[1])
+            hand_side = mol.subtree(anchor, free)
+            if best[1] and len(hand_side) < len(branch) and not any(
+                    frozenset((i, j)) in mol.ring_bonds for i in hand_side for j in mol.adj[i]):
+                for i in hand_side:
+                    xy[mol.map[i]] = add(xy[mol.map[i]], (-shift[0], -shift[1]))
+            else:
+                for i in branch:
+                    xy[mol.map[i]] = add(xy[mol.map[i]], shift)
         # Hand coordinates that hold two bonded atoms far from one bond apart (a misplaced atom, not a ring closure, a
         # transition state or a bond to a metal; a guanidinium N given 1.73 bonds from its C, 30 degrees from the other
         # N): the atom on the smaller side comes back to one bond.  At an atom with three neighbors the largest branch
@@ -1185,13 +1671,45 @@ class Layout(object):
                     xy[m] = add(o, q)
             self.notes.append('%s: hand coordinates put %d %.2f bonds from %d; set the bonds of %d one bond long in standard seats'
                               % (sid, mol.map[free], was, mol.map[anchor], mol.map[anchor]))
+        # A one-atom end (a residue name, a lone donor atom) that hand coordinates hold far from the metal it binds
+        # comes back along the given direction until METAL_LINE of the bond's line shows between the two labels
+        # (their boxes and LABEL_GAP each), at least one bond
+        from iupac_features import METALS
+
+        def cut(m, u, pos):
+            x1, y1, x2, y2 = self.label_box(sid, m, pos)
+            x, y = pos[m]
+            ts = [(e - c) / d for d, c, lo, hi in ((u[0], x, x1, x2), (u[1], y, y1, y2)) if abs(d) > 1e-9
+                  for e in ((hi,) if d > 0 else (lo,))]
+            return max(0.0, min(ts or [0.0])) + LABEL_GAP
+        for edge in sorted(mol.order, key=sorted):
+            for metal, end in (sorted(edge), sorted(edge)[::-1]):
+                if metal not in fixed or end not in fixed or mol.atoms[metal]['symbol'] not in METALS \
+                        or mol.atoms[end]['symbol'] in METALS or len(mol.adj[end]) != 1 or sp.get('ts'):
+                    continue
+                o, q = xy[mol.map[metal]], xy[mol.map[end]]
+                was = dist(o, q)
+                if abs(was - 1) <= 0.25 or was < 1e-6:
+                    continue
+                u = ((q[0] - o[0]) / was, (q[1] - o[1]) / was)
+                pos = dict(xy)
+                pos[mol.map[end]] = (o[0] + u[0], o[1] + u[1])
+                want = max(1.0, cut(mol.map[metal], u, pos) + cut(mol.map[end], (-u[0], -u[1]), pos) + METAL_LINE)
+                if want >= was - 0.05:
+                    continue
+                xy[mol.map[end]] = (o[0] + u[0] * want, o[1] + u[1] * want)
+                self.notes.append('%s: hand coordinates put %d %.2f bonds from metal %d; brought to %.2f'
+                                  % (sid, mol.map[end], was, mol.map[metal], want))
         positioned = iupac_positions(mol, {i: xy[mol.map[i]] for i in range(mol.n)},
-                                     {mol.idx[m] for m in self.kept_centers.get(sid, ())})
+                                     {mol.idx[m] for m in self.kept_centers.get(sid, ())},
+                                     crowded=lambda pos: self.letter_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}),
+                                     blocked=lambda pos: self.head_lane_shortfall(sid, {mol.map[i]: p for i, p in pos.items()}))
         changed = [dist(xy[mol.map[i]], positioned[i]) for i in range(mol.n) if mol.map[i] in sp['xy']
                    and dist(xy[mol.map[i]], positioned[i]) > 1e-4]
         if changed:
             self.notes.append('%s: IUPAC geometry adjusted %d hand coordinates (at most %.3f bonds)' % (sid, len(changed), max(changed)))
         xy = {mol.map[i]: p for i, p in positioned.items()}
+        xy = self.head_facing(sid, xy)
         if sp['xy']:
             # hand coordinates keep their shape, but not on top of what the panel already holds (the molecule placed
             # first can move when its own hand coordinates are made regular)
@@ -1200,6 +1718,155 @@ class Layout(object):
                 self.notes.append('%s: hand coordinates stood closer than half a bond to another molecule; moved it clear' % sid)
             xy = cleared
         self.xy[sid] = xy
+
+    def earlier(self, sid):
+        """The appearance of the same molecule in the nearest earlier panel that is placed, else None."""
+        here = self.pidx[self.sp[sid]['panel']]
+        for k in range(here - 1, -1, -1):
+            other = '%s.%s' % (self.panels[k]['id'], self.sp[sid]['key'])
+            if other in self.xy and (other not in self.deviant or self.sp[sid]['panel'] in self.whole):
+                return other        # a panel searched as one piece compares with the earlier panels as drawn
+        return None
+
+    def align_hand(self, pid):
+        """The same molecule drawn the same way round in neighboring panels: a molecule placed by hand whose hand
+        coordinates stand turned (over ORIENT_DEG) or mirrored against its drawing in the nearest earlier panel, when
+        that drawing fits them ORIENT_GAIN nearer, gives up its hand coordinates; the layout then copies the earlier
+        drawing (derive) and seats it at its partners by its contacts, and settle arranges the panel.  Compared are the
+        atoms a reaction step leaves as they were (skeleton_maps).  Kept as given: the panel's first molecule (the frame
+        of the hand coordinates), a molecule no arrow or hydrogen bond joins to the rest, a transition state, a molecule
+        the input turns or mirrors, and one with a stereocenter or a wedge or hash asked in bond_style.  A text given at
+        a place ("xy") whose nearest atom belongs to such a molecule goes with that atom (as "near" it, in the same
+        direction and distance)."""
+        if not self.orient:
+            return
+        if pid in self.whole and pid not in self.orient_off:
+            return                      # turned as one piece once placed (turn_whole)
+        panel = self.panels[self.pidx[pid]]
+        keys = panel['species']
+        joined = {s for sa, _, sb, _, _ in self.contacts(pid) for s in (sa, sb)}
+        gone = set()
+        for key in keys:
+            sid = '%s.%s' % (pid, key)
+            sp, mol = self.sp[sid], self.mol[sid]
+            ref = self.earlier(sid) if sp['xy'] else None
+            if ref is None:
+                continue
+            maps = [m for m in skeleton_maps(mol, self.mol[ref]) if m in sp['xy'] and m in self.xy[ref]]
+            if len(maps) < 3:
+                continue
+            res, deg, mirrored, kept = orientation({m: sp['xy'][m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+            if kept - res < ORIENT_GAIN or not mirrored and deg <= ORIENT_DEG:
+                continue
+            if pid in self.orient_off or key == keys[0] or sid not in joined or sp.get('ts') or sp['rotate'] or sp['flip'] or mol.stereogenic \
+                    or any(st in ('wedge', 'hash') for st in sp['bond_style'].values()):
+                self.deviant.add(sid)       # kept as given: later panels compare with the drawing before it
+                continue
+            gone.add(sid)
+            self.unhanded.add(sid)
+            self.sp[sid] = dict(sp, xy={})
+            self.orient_used = True
+            self.notes.append('%s: hand coordinates stood %s against %s; drawn as there (%d atoms, %.2f -> %.2f bonds)'
+                              % (sid, 'mirrored' if mirrored else 'turned %.0f degrees' % deg, ref, len(maps), kept, res))
+        if not gone:
+            return
+        hand = [('%s.%s' % (pid, k), m, p) for k in keys for m, p in self.spec['species_by_id']['%s.%s' % (pid, k)]['xy'].items()]
+        for i, t in enumerate(panel['texts']):
+            if 'xy' not in t or not hand:
+                continue
+            sid, m, p = min(hand, key=lambda h: dist(h[2], t['xy']))
+            if sid in gone:
+                d = dist(p, t['xy'])
+                self.text_over[(pid, i)] = dict({k: v for k, v in t.items() if k != 'xy'}, near={'sid': sid, 'atom': m},
+                                                from_xy=True, dir=ang(t['xy'][0] - p[0], t['xy'][1] - p[1]) if d > 1e-6 else None,
+                                                dist=max(0.0, d - CAP * t['size'] / self.style['bond_length_pt'] / 2))
+
+    def turn_whole(self, pid):
+        """A panel searched as one piece (run), once its molecules joined to the first one are placed: the whole panel
+        turned (by HAND_STEP) and, when no molecule of it has a stereocenter, a wedge or hash asked, is a transition state
+        or is turned or mirrored by the input, mirrored, so that its molecules stand nearest the way round of the same
+        molecules in the nearest earlier panel (as placed) and in the next panel (its hand coordinates); every place
+        keeps its distance to every other, so arrows, hydrogen bonds and texts keep their places on the molecules.  The
+        molecules placed later (hand coordinates) and the texts and "near" directions turn with it."""
+        if pid not in self.whole or pid in self.orient_off or not self.orient:
+            return
+        panel = self.panels[self.pidx[pid]]
+        sids = ['%s.%s' % (pid, k) for k in panel['species']]
+        placed = [sid for sid in sids if sid in self.xy]
+        if not placed:
+            return
+        nxt = self.next_panel.get(pid)
+        pairs = []                  # (sid, {map: place here}, {map: place there})
+        for sid in sids:
+            here = self.xy.get(sid) or self.sp[sid]['xy']
+            ref = self.earlier(sid)
+            if ref is not None:
+                maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in here and m in self.xy[ref]]
+                if len(maps) >= 3:
+                    pairs.append(({m: here[m] for m in maps}, {m: self.xy[ref][m] for m in maps}))
+            later = '%s.%s' % (nxt, self.sp[sid]['key']) if nxt is not None else None
+            if later in self.sp and self.spec['species_by_id'][later]['xy']:
+                there = self.spec['species_by_id'][later]['xy']
+                maps = [m for m in skeleton_maps(self.mol[sid], self.mol[later]) if m in here and m in there]
+                if len(maps) >= 3:
+                    pairs.append(({m: here[m] for m in maps}, {m: there[m] for m in maps}))
+        if not pairs:
+            return
+        mirror_ok = not any(self.mol[sid].stereogenic or self.sp[sid].get('ts') or self.sp[sid]['rotate'] or self.sp[sid]['flip']
+                            or any(st in ('wedge', 'hash') for st in self.sp[sid]['bond_style'].values()) for sid in sids)
+        pts = [p for sid in placed for p in self.xy[sid].values()]
+        cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+
+        def turn(rot, f):
+            c, sn = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+            return lambda p: (cx + (p[0] - cx) * c + f * (p[1] - cy) * sn, cy - (p[0] - cx) * sn + f * (p[1] - cy) * c)
+
+        def cost(go):
+            out = 0.0
+            for a, b in pairs:
+                _, deg, mirrored, _ = orientation({m: go(p) for m, p in a.items()}, b)
+                out += 1.0 if mirrored else deg / 180.0
+            return out
+        kept = cost(turn(0.0, 1))
+        best = min((cost(turn(rot, f)), rot != 0 or f != 1, rot, f) for f in ((1, -1) if mirror_ok else (1,))
+                   for rot in range(0, 360, int(HAND_STEP)))
+        if best[0] > kept - ORIENT_WHOLE_GAIN:
+            return
+        go = turn(best[2], best[3])
+        o = go((cx, cy))
+        go_dir = lambda d: ang(go(add((cx, cy), vec(d)))[0] - o[0], go(add((cx, cy), vec(d)))[1] - o[1])
+        for sid in sids:
+            if sid in self.xy:
+                self.xy[sid] = {m: go(p) for m, p in self.xy[sid].items()}
+            near = self.sp[sid]['near']
+            if near is not None and near.get('dir') is not None:
+                near = dict(near, dir=go_dir(float(near['dir'])))
+            self.sp[sid] = dict(self.sp[sid], xy={m: go(p) for m, p in self.sp[sid]['xy'].items()}, near=near)
+        for i, t in enumerate(panel['texts']):
+            if 'xy' in t:
+                self.text_over[(pid, i)] = dict(t, xy=go(t['xy']))
+            elif t.get('dir') is not None:
+                self.text_over[(pid, i)] = dict(t, dir=go_dir(float(t['dir'])))
+        self.orient_used = True
+        self.notes.append('panel %s: turned %.0f degrees%s as one piece, nearer the way round of the panels on either side '
+                          '(%.2f -> %.2f)' % (pid, best[2], ' and mirrored' if best[3] == -1 else '', kept, best[0]))
+
+    def mismatch(self, pid):
+        """How far the panel's molecules stand turned from the same molecules in the nearest earlier panel that holds
+        them: per molecule 1 when mirrored, else the turn over 180 degrees (skeleton_maps, at least 3 atoms)."""
+        out = 0.0
+        here = self.pidx[pid]
+        for key in self.panels[here]['species']:
+            sid = '%s.%s' % (pid, key)
+            ref = next(('%s.%s' % (self.panels[k]['id'], key) for k in range(here - 1, -1, -1)
+                        if '%s.%s' % (self.panels[k]['id'], key) in self.xy), None)
+            if ref is None or sid not in self.xy:
+                continue
+            maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in self.xy[ref] and m in self.xy[sid]]
+            if len(maps) >= 3:
+                _, deg, mirrored, _ = orientation({m: self.xy[sid][m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+                out += 1.0 if mirrored else deg / 180.0
+        return out
 
     def reference(self, sid):
         """The placed appearance of the same molecule this one copies: the nearest earlier panel, else the nearest later one."""
@@ -1210,7 +1877,9 @@ class Layout(object):
             other = '%s.%s' % (p['id'], sp['key'])
             if other != sid and other in self.xy:
                 k = self.pidx[p['id']]
-                cands.append(((0 if k < here else 1, abs(k - here)), other))
+                # a drawing kept turned against the panels before it (align_hand) is copied last
+                cands.append(((other in self.deviant and sp['panel'] not in self.orient_off | self.whole, 0 if k < here else 1,
+                               abs(k - here)), other))
         return min(cands)[1] if cands else None
 
     def before(self, sid):
@@ -1707,6 +2376,12 @@ class Layout(object):
         self.chain[sid] = chain
         shape = transform(shape, sp['rotate'], False, sp['flip'])
         fixed_orientation = bool(sp['flip']) or bool(sp['rotate'])
+        # a molecule drawn in an earlier panel starts from that drawing: turns and mirror images away from it cost
+        ref = self.earlier(sid) if self.orient and sp['panel'] not in self.orient_off and not fixed_orientation else None
+        if ref is not None:
+            chain = self.chain.get(sid)
+            shape = self.derive(sid, ref)
+            self.chain[sid] = chain or self.chain.get(sid, [])
         links = sorted(links, key=lambda l: -l[3])
         my_end, osid, oend, weight = links[0]
         apt = self.end_point(osid, oend, self.xy[osid])
@@ -1737,6 +2412,8 @@ class Layout(object):
                         score += 1.0 * min(adiff(face, u) for u in ua)
                     t = rot % 180
                     score += 2.0 * min(t, 180 - t)
+                    if ref is not None:
+                        score += ORIENT_TURN * min(rot, 360 - rot) / 180.0 + (ORIENT_TURN if mirror else 0.0)
                     score += 300.0 * self.shortfall(sid, xy, other_ink)
                     ex = self.expanded(sid, xy)
                     mine = [self.label_box(sid, m, ex) for m in ex]
@@ -1760,6 +2437,17 @@ class Layout(object):
                     if best is None or key < best[0]:
                         best = (key, xy, ub_dir)
         xy, ub_dir = best[1], best[2]
+        if sid in self.unhanded and ref is not None:
+            # set aside for its earlier drawing, it cannot keep that drawing's way round at its partners either: it
+            # takes back its hand coordinates (place lays them over these places)
+            maps = [m for m in skeleton_maps(self.mol[sid], self.mol[ref]) if m in self.xy[ref]]
+            _, deg, mirrored, _ = orientation({m: xy[m] for m in maps}, {m: self.xy[ref][m] for m in maps})
+            if mirrored or deg > ORIENT_DEG:
+                self.sp[sid] = self.spec['species_by_id'][sid]
+                self.unhanded.discard(sid)
+                self.deviant.add(sid)
+                self.notes.append('%s: at its partners it cannot stand as %s does; hand coordinates kept' % (sid, ref))
+                return xy
         # two an arrow or a forming bond joins: where their letters or bonds come within SPECIES_GAP of each other
         # (a written CH3 facing its attacker), the molecule steps out along the same line, by at most one bond length,
         # into no more crowding than it had
@@ -1806,6 +2494,8 @@ class Layout(object):
         sp = self.sp[sid]
         if sp.get('offset') or sp['xy'] or sp['near'] is not None:
             return xy
+        if sid in self.unhanded:
+            return self.place_by_contact(sid, links)     # its hand coordinates set aside: seated at its partners
         ref_panel = self.sp[self.reference(sid)]['panel']
         for _, osid, oend, _ in sorted(links, key=lambda l: -l[3]):
             oref = '%s.%s' % (ref_panel, self.sp[osid]['key'])
@@ -1818,6 +2508,9 @@ class Layout(object):
             shifted = {k: (p[0] + dx, p[1] + dy) for k, p in xy.items()}
             if self.shortfall(sid, shifted, self.panel_ink(self.sp[sid]['panel'], skip=sid)) <= 1e-9:
                 return shifted
+            if self.orient and sp['panel'] not in self.orient_off:
+                # keeping orientation: seated at its partners, turns away from the earlier drawing priced
+                return self.place_by_contact(sid, links)
             pts = [m] + [n for n in self.mol[osid].nb_maps(m) if n in self.xy[oref] and n in self.xy[osid]]
             go = rigid_fit({k: self.xy[oref][k] for k in pts}, {k: self.xy[osid][k] for k in pts})
             return {k: go(p) for k, p in xy.items()}
@@ -1907,12 +2600,64 @@ class Layout(object):
 
     # ---- the whole figure
     def run(self):
+        """The layout (arrange).  Where keeping the molecules the way round they stand in earlier panels (align_hand,
+        settle's orientation term) made a panel's settle estimate worse than the layout without it, those panels are
+        laid out again without it."""
+        if not self.orient or self.orient_off or self.whole:
+            return self._run()                 # a layout of the search itself, or one asked without it
+        key = _spec_key(self.spec)
+        if key in _ORIENT_CHOICE:
+            # the drawing's retries lay the same input out again: the panels keep the ways the search chose
+            off, whole, notes = _ORIENT_CHOICE[key]
+            final = Layout(self.spec, orient_off=off, whole=whole)
+            out = final._run()
+            self.__dict__.update(final.__dict__)
+            self.notes.extend(notes)
+            return out
+        base = Layout(self.spec, orient=False)
+        best_out = base._run()
+        best = base
+        ids = [p['id'] for p in self.panels if p['species']]
+        total = lambda lay: sum(lay.mismatch(pid) for pid in ids)
+        chosen, tries = {}, 0
+        # panel by panel in order, each tried molecule by molecule and as one piece with the panels before it as
+        # chosen and the later ones as given; a way is kept when no panel's estimate grows over the layout as given
+        # and the molecules stand nearer the earlier panels' way round
+        for pid in ids:
+            if best.mismatch(pid) < 1e-6:
+                continue
+            pick = None
+            for way in ('molecules', 'whole'):
+                if tries >= ORIENT_TRIES:
+                    break
+                tries += 1
+                trial = dict(chosen, **{pid: way})
+                lay = Layout(self.spec, orient_off=set(ids) - set(trial), whole={q for q, w in trial.items() if w == 'whole'})
+                out = lay._run()
+                if lay.orient_used and all(lay.panel_est.get(q, 0.0) <= base.panel_est.get(q, 0.0) + ORIENT_SLACK for q in ids) \
+                        and total(lay) < total(best) - 1e-6:
+                    best, best_out, pick = lay, out, trial
+            if pick is not None:
+                chosen = pick
+        off = set(ids) - set(chosen)
+        whole = {q for q, w in chosen.items() if w == 'whole'}
+        notes = ['panel %s: kept the way round of the earlier panels (%s; turned %.2f -> %.2f)'
+                 % (q, chosen[q], base.mismatch(q), best.mismatch(q)) for q in sorted(chosen)]
+        _ORIENT_CHOICE[key] = (off, whole, notes)
+        while len(_ORIENT_CHOICE) > 20:
+            _ORIENT_CHOICE.popitem(last=False)
+        self.__dict__.update(best.__dict__)
+        self.notes.extend(notes)
+        return best_out
+
+    def _run(self):
         order = [p['id'] for p in self.panels]
         for pid in order:
             panel = self.panels[self.pidx[pid]]
             keys = panel['species']
             if not keys:
                 continue
+            self.align_hand(pid)
             anchor = '%s.%s' % (pid, keys[0])
             ref = self.reference(anchor)
             self.place(anchor, self.derive(anchor, ref) if ref else self.history(anchor) or self.anchor_frame(anchor))
@@ -1959,6 +2704,7 @@ class Layout(object):
                     progress = True
                 if not progress:
                     break
+            self.turn_whole(pid)
         for _ in range(2):
             for pid in order:
                 for key in self.panels[self.pidx[pid]]['species']:
@@ -1980,20 +2726,236 @@ class Layout(object):
                     self.place(sid, self.clear_of_panel(sid, self.derive(sid, ref)) if ref else self.history(sid) or self.place_free(sid))
         self.fit_intra_hbonds()
         self.iupac_hbond_spacing()
-        from layout_repair import seat_satellites      # residues held only by hydrogen bonds, where a dotted line crosses
+        from layout_repair import untangle_letters     # a molecule's letters against its own letters and bonds
+        untangle_letters(self)
+        from layout_repair import seat_satellites     # residues held only by hydrogen bonds, where a dotted line crosses
         seat_satellites(self)
         from settle import settle      # one score for every panel decides the last places
         settle(self)
+        was, notes = {s: dict(xy) for s, xy in self.xy.items()}, list(self.notes)
+        crossings = {p['id']: self.hbond_crossings(p['id']) for p in self.panels}
+        if self.fit_intra_hbonds(regularize=True):
+            # the redrawn chain's panel settled again round it, kept when that panel's estimate does not grow, no more
+            # dotted lines cross bonds and no other molecule moves more than RESETTLE_MOVE (else the panel stands as
+            # first settled); the orientation search (run) compares the layouts as first settled
+            est = dict(self.panel_est)
+            settle(self)
+            for p in self.panels:
+                pid = p['id']
+                moved = max([dist(self.xy[s][m], was[s][m]) for s in was if self.sp[s]['panel'] == pid
+                             and not any(n.startswith(s + ': drawn at 120') for n in self.notes) for m in was[s]] or [0.0])
+                if self.panel_est.get(pid, 0.0) > est.get(pid, 0.0) + 1e-6 or self.hbond_crossings(pid) > crossings[pid] \
+                        or moved > RESETTLE_MOVE:
+                    self.xy.update({s: was[s] for s in was if self.sp[s]['panel'] == pid})
+                    self.notes = [n for n in self.notes if n in notes or not (n.startswith(pid + '.') or n.startswith('panel %s:' % pid))]
+            self.panel_est = est
+        self.snap_substituents()
+        self.face_partners()
         return self.arrange()
 
-    def fit_intra_hbonds(self):
+    def face_partners(self):
+        """An explicit H at an end of a curved arrow whose other end is on another molecule (an H a base takes) and
+        whose bond points more than 90 degrees away from that end: the arrow comes round the H's atom and its head
+        lands beside the bond, where a hook of that bond's electrons onto the atom also needs room.  The H is turned
+        about its atom into the open gap (100 degrees or more between the atom's other bonds, not inside a ring) that
+        faces the other end, as layout_repair._h_turns turns it after a drawing, and kept there only when it stands as
+        far from every other atom of its panel as SNAP_CLEAR (or as it stood), its bond crosses no other bond and the
+        panel's estimate does not grow."""
+        import layout_repair as lr
+
+        def cross(p1, p2, p3, p4):
+            def o(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return o(p1, p2, p3) * o(p1, p2, p4) < -1e-9 and o(p3, p4, p1) * o(p3, p4, p2) < -1e-9
+
+        for p in self.panels:
+            pid = p['id']
+            for ar in p['arrows']:
+                ends = list(dict.fromkeys((r['sid'], r[k]) for e in (ar['from'], ar['to']) for r in lr._ends(e)
+                                          for k in ('atom', 'atom2') if r.get(k) is not None))
+                for sid, m in ends:
+                    sp, mol = self.sp.get(sid), self.mol.get(sid)
+                    if mol is None or sid not in self.xy or m not in self.xy[sid] or sp.get('ts') or m in sp['xy']:
+                        continue
+                    i = mol.idx[m]
+                    if not mol.is_h[i] or len(mol.adj[i]) != 1:
+                        continue
+                    others = [(s, q) for s, q in ends if s != sid and s in self.xy and q in self.xy[s]]
+                    if not others:
+                        continue
+                    xy = self.xy[sid]
+                    root = mol.map[mol.adj[i][0]]
+                    c, t = xy[root], self.xy[others[0][0]][others[0][1]]
+                    cur, want = ang(xy[m][0] - c[0], xy[m][1] - c[1]), ang(t[0] - c[0], t[1] - c[1])
+                    if root in sp['xy'] or adiff(cur, want) <= 90:
+                        continue
+                    nbs = [q for q in mol.nb_maps(root) if q != m and q in xy]
+                    dirs = {q: ang(xy[q][0] - c[0], xy[q][1] - c[1]) for q in nbs}
+                    ring = [dirs[q] for q in nbs if frozenset((mol.idx[root], mol.idx[q])) in mol.ring_bonds]
+                    inside = lambda st, g: g < 180 and any(adiff(st, a) < 1e-6 for a in ring) and \
+                        any(adiff((st + g) % 360, a) < 1e-6 for a in ring)
+                    mids = [(st + g / 2.0) % 360 for st, g in gaps(list(dirs.values())) if g >= 100 and not inside(st, g)] \
+                        if len(dirs) > 1 else [(d + s) % 360 for d in dirs.values() for s in (120, -120)]
+                    if not mids:
+                        continue
+                    best = min(mids, key=lambda d: adiff(d, want))
+                    if adiff(best, cur) < 30:
+                        continue
+                    u, r = vec(best), dist(c, xy[m])
+                    new = dict(xy)
+                    new[m] = (c[0] + u[0] * r, c[1] + u[1] * r)
+                    panel = [o for o in self.xy if self.sp[o]['panel'] == pid]
+                    rest = [self.xy[o][q] for o in panel for q in self.xy[o] if not (o == sid and q in (m, root))]
+                    near = lambda h: min([dist(h, q) for q in rest] or [9.0])
+                    if near(new[m]) < min(SNAP_CLEAR, near(xy[m])) - 1e-9:
+                        continue
+                    bonds = [(o, self.mol[o].map[a], self.mol[o].map[b]) for o in panel for a, b in (tuple(e) for e in self.mol[o].order)]
+                    if any(cross(c, new[m], self.xy[o][a], self.xy[o][b]) for o, a, b in bonds
+                           if a in self.xy[o] and b in self.xy[o] and not (o == sid and root in (a, b))):
+                        continue
+                    before = lr.panel_cost(self, pid)
+                    self.xy[sid] = new
+                    if lr.panel_cost(self, pid) > before + 1e-6:
+                        self.xy[sid] = xy
+                        continue
+                    self.notes.append('%s: H %d turned toward %s:%d' % (sid, m, others[0][0], others[0][1]))
+
+    def snap_substituents(self):
+        """Last turns of end groups, each kept only when it brings no atom nearer than SNAP_CLEAR (or than it stood) to
+        any other atom of its panel and no bond of it crosses another bond: (a) the two groups on a ring atom outside the
+        ring (two ring bonds, two others) turned to the outer bisector of the ring angle, 60 degrees apart (a third of the
+        outer angle when both continue; on a six-ring a large and a one-atom group: the large one on the bisector, the
+        small one a quarter of the angle beside it), each keeping its side; (b) an atom off a ring with one chain bond
+        and three one-atom groups: the three fanned at 120, 180 and 240 degrees from the chain bond, so one continues the
+        chain.  A turn is also undone when the panel's predicted letter collisions or hydrogen-bond troubles (dotted
+        lines across bonds, lines or labels) grow, or when it brings the species' letters closer than the letters check
+        allows (layout_repair._letter_shortfall, as untangle_letters counts them).  Species with a wedge or hash asked
+        in bond_style, metals, atoms with a metal geometry and transition states are left; a stereocenter is turned too
+        (its wedges are drawn later from the final coordinates)."""
+        from iupac_features import METALS
+        import layout_repair as lr
+        clear = lr.rules.LETTER_CLEAR_PT / self.style['bond_length_pt']
+
+        def ang_(c, q):
+            return math.degrees(math.atan2(q[1] - c[1], q[0] - c[0])) % 360.0
+
+        def cross(p1, p2, p3, p4):
+            def o(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return o(p1, p2, p3) * o(p1, p2, p4) < -1e-9 and o(p3, p4, p1) * o(p3, p4, p2) < -1e-9
+
+        for sid in list(self.xy):
+            sp, mol = self.sp[sid], self.mol[sid]
+            if sp.get('ts') or sp['bond_style'] and any(v in ('wedge', 'hash') for v in sp['bond_style'].values()):
+                continue
+            pid = sp['panel']
+            for m in list(self.xy[sid]):
+                xy = self.xy[sid]
+                i = mol.idx[m]
+                if mol.atoms[i]['symbol'] in METALS or (sp.get('geometry') or {}).get(str(m)):
+                    continue
+                nbs = [mol.map[j] for j in mol.adj[i] if mol.map[j] in xy]
+                deg = lambda q: len([j for j in mol.adj[mol.idx[q]] if mol.map[j] in xy])
+                ring = [q for q in nbs if frozenset((i, mol.idx[q])) in mol.ring_bonds]
+                exo = [q for q in nbs if q not in ring]
+                c = xy[m]
+                targets = {}
+                if len(ring) == 2 and len(exo) == 2:
+                    a0, a1 = sorted(ang_(c, xy[q]) for q in ring)
+                    span = a1 - a0
+                    start, gap = (a0, span) if span >= 180 else (a1, 360 - span)
+                    bis = (start + gap / 2.0) % 360
+                    if adiff(bis, round(bis / 30.0) * 30 % 360) <= 5:
+                        bis = round(bis / 30.0) * 30 % 360
+                    size = None
+                    seen, queue = {i, mol.idx[ring[0]]}, collections.deque([(mol.idx[ring[0]], 2)])
+                    while queue:
+                        x, dpt = queue.popleft()
+                        if x == mol.idx[ring[1]]:
+                            size = dpt
+                            break
+                        for y in mol.adj[x]:
+                            if y not in seen and frozenset((x, y)) in mol.ring_bonds:
+                                seen.add(y)
+                                queue.append((y, dpt + 1))
+                    cur = [ang_(c, xy[q]) for q in exo]
+                    sgn = [1.0 if ((a - bis + 180) % 360 - 180) >= 0 else -1.0 for a in cur]
+                    if sgn[0] == sgn[1]:
+                        sgn = [1.0, -1.0] if ((cur[0] - cur[1] + 180) % 360 - 180) >= 0 else [-1.0, 1.0]
+                    sizes = [len([j for j in mol.subtree(mol.idx[q], i) if mol.map[j] in xy]) for q in exo]
+                    if size == 6 and min(sizes) == 1 and max(sizes) > 1:
+                        big = sizes.index(max(sizes))
+                        want = {exo[big]: bis, exo[1 - big]: (bis + sgn[1 - big] * gap / 4.0) % 360}
+                    else:
+                        if size == 4:
+                            continue
+                        w = gap / 3.0 if all(deg(q) >= 3 for q in exo) else 60.0
+                        want = {q: (bis + sg * w / 2.0) % 360 for q, sg in zip(exo, sgn)}
+                    if all(adiff(ang_(c, xy[q]), want[q]) <= 6 for q in exo):
+                        continue
+                    targets = want
+                elif len(nbs) == 4 and not ring:
+                    ends = [q for q in nbs if deg(q) == 1]
+                    chain = [q for q in nbs if deg(q) > 1]
+                    if len(chain) != 1 or len(ends) != 3:
+                        continue
+                    if any(min(adiff(ang_(c, xy[q]), a) for a in (0, 90, 180, 270)) <= 6 for q in ends):
+                        continue
+                    ac = ang_(c, xy[chain[0]])
+                    slots = [(ac + d) % 360 for d in (120, 180, 240)]
+                    order = sorted(ends, key=lambda q: (ang_(c, xy[q]) - ac) % 360)
+                    targets = dict(zip(order, slots))
+                if not targets:
+                    continue
+                new = dict(xy)
+                moved = set()
+                ok = True
+                for q, a in targets.items():
+                    sub = [mol.map[j] for j in mol.subtree(mol.idx[q], i) if mol.map[j] in xy]
+                    if m in sub or any(r in sub for r in ring):
+                        ok = False
+                        break
+                    t = math.radians(a - ang_(c, xy[q]))
+                    for k in sub:
+                        dx, dy = xy[k][0] - c[0], xy[k][1] - c[1]
+                        new[k] = (c[0] + dx * math.cos(t) - dy * math.sin(t), c[1] + dx * math.sin(t) + dy * math.cos(t))
+                    moved.update(sub)
+                if not ok or not moved:
+                    continue
+                others = [(o, k) for o in self.xy if self.sp[o]['panel'] == pid for k in self.xy[o] if not (o == sid and k in moved)]
+                place = lambda o, k, pos: pos[k] if o == sid else self.xy[o][k]
+
+                def nearest(pos):
+                    return min([dist(pos[k], place(o, q, pos)) for k in moved for o, q in others if not (o == sid and q in mol.nb_maps(k))] or [9.0])
+                if nearest(new) < min(SNAP_CLEAR, nearest(xy)) - 1e-9:
+                    continue
+                bonds = [(o, mol_.map[a], mol_.map[b]) for o in self.xy if self.sp[o]['panel'] == pid for mol_ in [self.mol[o]]
+                         for a, b in (tuple(e) for e in mol_.order) if mol_.map[a] in self.xy[o] and mol_.map[b] in self.xy[o]]
+                mine = [(a, b) for o, a, b in bonds if o == sid and (a in moved or b in moved)]
+                rest = [(o, a, b) for o, a, b in bonds if not (o == sid and (a in moved or b in moved))]
+                if any(cross(new[a], new[b], place(o, x, new), place(o, y, new)) for a, b in mine for o, x, y in rest
+                       if not (o == sid and {a, b} & {x, y})):
+                    continue
+                before = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)), lr._letter_shortfall(self, sid, clear))
+                self.xy[sid] = new
+                after = (lr.panel_cost(self, pid), len(lr.hbond_trouble(self, pid)), lr._letter_shortfall(self, sid, clear))
+                if after[0] > before[0] + 1e-6 or after[1] > before[1] or after[2] > before[2] + 1e-9:
+                    self.xy[sid] = xy
+                    continue
+                self.notes.append('%s: end groups at %s turned to %s' % (sid, m, ', '.join('%s %.0f' % (q, a) for q, a in sorted(targets.items()))))
+
+    def fit_intra_hbonds(self, regularize=False):
         """A hydrogen bond inside one species (a residue's backbone N-H to an oxyanion of the same chain): on the path
         between the H and its acceptor, reflect the part beyond each atom about the bond toward the acceptor, or turn the
         branch holding the H by 120 degrees, keeping the change that brings the H to the dotted-bond span the IUPAC
-        spacing asks for without crowding other atoms.  Hand-placed atoms do not move."""
+        spacing asks for without crowding other atoms.  Hand-placed atoms do not move.  regularize (after settle): an
+        open chain drawn with the bond closed as a ring (depict) has that ring's angles, not 120 degrees; its zigzag,
+        laid over where it stands and folded (fold_path) to keep the span, clear of the rest of the panel (SPECIES_GAP)
+        and nearest those places, takes its place (True returned when one did)."""
         bpt = self.style['bond_length_pt']
         height = CAP * self.style['font_size_pt'] / bpt
         margin = self.style['label_margin_pt'] / bpt
+        regular, changed = set(), False
         for panel in self.panels:
             for a, b in panel['hbonds']:
                 if a['sid'] != b['sid']:
@@ -2046,10 +3008,61 @@ class Layout(object):
                     crowd += 10 * sum(crossed(ends[0], ends[1], xy[mol.map[i]], xy[mol.map[j]])
                                       for i, j in map(tuple, mol.order) if not {mol.map[i], mol.map[j]} & {a['atom'], b['atom']})
                     return max(0.0, d - w) + 5 * max(0.0, w - d) + crowd
+                if regularize:
+                    if mol.ring_bonds or hand or sid in regular:
+                        continue
+                    regular.add(sid)
+                    was = self.xy[sid]
+                    zig, _ = depict(self.sp[sid], chain=True)
+                    go = rigid_fit(zig, was)
+                    zig = {m: go(q) for m, q in zig.items()}
+                    near = lambda xy: math.sqrt(sum(dist(xy[m], was[m]) ** 2 for m in was) / len(was))
+                    own, ends = self.hbond_ends(sid)
+                    ink = self.panel_ink(panel['id'], skip=sid, pads=True, ends=ends)
+                    short = lambda xy: 20 * self.shortfall(sid, xy, ink, True, own, gap=SPECIES_GAP + REGULAR_SPARE)
+                    # its hydrogen bonds to other molecules: their dotted lines cross none of its bonds and pass clear
+                    # of its letters
+                    outer = [(x['atom'], self.xy[y['sid']][y['atom']]) for pair in panel['hbonds'] for x, y in (pair, pair[::-1])
+                             if x['sid'] == sid and y['sid'] != sid]
+                    # and the straight chords of the panel's curved arrows that end on it cross none of its bonds and
+                    # pass clear of its other atoms
+                    from layout_repair import _chords
+                    chords = [ch for ch in _chords(self, panel['id']) if any(r.rsplit(':', 1)[0] == sid for r in ch[0] + ch[1])]
+                    def at(xy, ref):
+                        s_, m_ = ref.rsplit(':', 1)
+                        return xy[int(m_)] if s_ == sid else self.xy[s_][int(m_)]
+                    def problems(xy):
+                        out = short(xy) + 20 * self.letter_shortfall(sid, xy)
+                        segs = [(m, xy[m], q) for m, q in outer]
+                        for ch in chords:
+                            ps = [[at(xy, r) for r in end] for end in ch]
+                            ends = {int(r.rsplit(':', 1)[1]) for r in ch[0] + ch[1] if r.rsplit(':', 1)[0] == sid}
+                            segs.append((ends, tuple(sum(c) / len(c) for c in zip(*ps[0])), tuple(sum(c) / len(c) for c in zip(*ps[1]))))
+                        for ends, p, q in segs:
+                            ends = ends if isinstance(ends, set) else {ends}
+                            for i, j in map(tuple, mol.order):
+                                if not ends & {mol.map[i], mol.map[j]}:
+                                    out += 10 * crossed(p, q, xy[mol.map[i]], xy[mol.map[j]])
+                            for i in range(mol.n):
+                                if mol.labeled(i) and mol.map[i] not in ends:
+                                    out += 20 * max(0.0, LINE_CLEAR - _seg_dist(xy[mol.map[i]], p, q))
+                        return out
+                    stiff = {i for i in range(mol.n) if len(mol.adj[i]) > 3}
+                    new = fold_path(mol, zig, (), path, lambda xy: score(xy) + near(xy) + problems(xy), depth=3, stiff=stiff) or zig
+                    # kept when its own letters stand no closer and its dotted line crosses none of its bonds (settle
+                    # then moves the other molecules round it)
+                    if self.letter_shortfall(sid, new) <= self.letter_shortfall(sid, was) + 1e-9 and not any(
+                            crossed(new[a['atom']], new[b['atom']], new[mol.map[i]], new[mol.map[j]])
+                            for i, j in map(tuple, mol.order) if not {mol.map[i], mol.map[j]} & {a['atom'], b['atom']}):
+                        self.xy[sid] = new
+                        changed = True
+                        self.notes.append('%s: drawn at 120-degree angles along its hydrogen bond %d-%d' % (sid, a['atom'], b['atom']))
+                    continue
                 xy = self.fold_chain(sid, path, score, depth=3)
                 if xy is not None:
                     self.xy[sid] = xy
                     self.notes.append('%s: turned toward its hydrogen bond %d-%d' % (sid, a['atom'], b['atom']))
+        return changed
 
     def fold_chain(self, sid, path, score, rigid_double=False, depth=0):
         """Fold species sid along path (atom indices from the end that moves to the other end): reflect the part beyond
@@ -2057,67 +3070,7 @@ class Layout(object):
         change that lowers score(xy); the folded coordinates, or None when nothing lowered it.  Ring bonds stay; with
         rigid_double, no change pivots at a double bond either (its E/Z stays).  Hand-placed atoms do not move.  depth:
         first every sequence of up to that many changes is scored (a fold whose single changes each score worse)."""
-        mol = self.mol[sid]
-        hand = set(self.sp[sid]['xy'])
-        acc = path[-1]
-        def reflect(xy, idxs, p, q):
-            (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
-            ux, uy = qx - px, qy - py
-            n2 = ux * ux + uy * uy or 1.0
-            out = dict(xy)
-            for k in idxs:
-                x, y = xy[mol.map[k]]
-                t = ((x - px) * ux + (y - py) * uy) / n2
-                out[mol.map[k]] = (2 * (px + t * ux) - x, 2 * (py + t * uy) - y)
-            return out
-        def turn(xy, idxs, r, deg):
-            c = xy[mol.map[r]]
-            out = dict(xy)
-            moved = transform({mol.map[k]: (xy[mol.map[k]][0] - c[0], xy[mol.map[k]][1] - c[1]) for k in idxs}, deg)
-            out.update({m: (c[0] + x, c[1] + y) for m, (x, y) in moved.items()})
-            return out
-        def fixed(e):
-            return e in mol.ring_bonds or rigid_double and mol.order.get(e, 1) >= 2
-        def changes(xy, k):
-            r, toward, back = path[k], path[k - 1], path[k + 1]
-            beyond = [i for i in mol.subtree(r, back) if i != r]
-            if acc in beyond or fixed(frozenset((r, back))):
-                return []
-            branch = mol.subtree(toward, r)
-            cands = [reflect(xy, beyond, r, back)]
-            if acc not in branch and not fixed(frozenset((r, toward))):
-                cands += [reflect(xy, branch, r, back), turn(xy, branch, r, 120), turn(xy, branch, r, -120)]
-            return cands
-        xy = dict(self.xy[sid])
-        best = score(xy)
-        start = best
-        level, seen = [xy], set()
-        for _ in range(depth):
-            nxt = []
-            for here in level:
-                for k in range(1, len(path) - 1):
-                    for cand in changes(here, k):
-                        key = tuple(sorted((m, round(q[0], 3), round(q[1], 3)) for m, q in cand.items()))
-                        if key in seen or any(dist(cand[m], here[m]) > 1e-6 for m in hand):
-                            continue
-                        seen.add(key)
-                        nxt.append(cand)
-                        s_ = score(cand)
-                        if s_ < best - 1e-6:
-                            best, xy = s_, cand
-            level = nxt
-        for _ in range(4):
-            improved = False
-            for k in range(1, len(path) - 1):
-                for cand in changes(xy, k):
-                    if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
-                        continue
-                    s_ = score(cand)
-                    if s_ < best - 1e-6:
-                        best, xy, improved = s_, cand, True
-            if not improved:
-                break
-        return xy if best < start - 1e-6 else None
+        return fold_path(self.mol[sid], self.xy[sid], set(self.sp[sid]['xy']), path, score, rigid_double, depth)
 
     def fold_forming(self, sid):
         """A bond a curved arrow forms inside one molecule (a [3,3] shift, a ring closure) whose two atoms stand more than
@@ -2222,6 +3175,17 @@ class Layout(object):
             if moved:
                 self.notes.append('panel %s: IUPAC dotted-bond span moved whole species %s' % (panel['id'], ', '.join(moved)))
 
+    def panel_middle(self, pid, fallback):
+        """The middle height of a panel's structures: the middle of the box of the species its curved arrows start or
+        end on (all its species when it has no curved arrow)."""
+        from layout_repair import _ends
+        p = self.panels[self.pidx[pid]]
+        mine = {'%s.%s' % (pid, k) for k in p['species']}
+        used = {e.get('sid') for ar in p.get('arrows', []) for e in [ar['from']] + list(_ends(ar['to']))} & mine
+        sids = sorted(used) if used else ['%s.%s' % (pid, k) for k in p['species']]
+        b = self.bbox(sids) if sids else fallback
+        return (b[1] + b[3]) / 2.0
+
     def anchor_midline(self, pid):
         keys = self.panels[self.pidx[pid]]['species']
         if not keys:
@@ -2233,9 +3197,13 @@ class Layout(object):
 
     def place_texts(self, pid):
         """The panel's texts in the panel frame: first a "+" for each plus pair, in the middle of the gap; "xy" as given;
-        "near" at the asked direction and distance when that is free of the panel's atoms, bonds and earlier texts, else
-        at the free place nearest to it, a name preferring a place nearer its own molecule than any other (so that it
-        does not read as the name of another molecule's atom).  Each gets its box."""
+        "near" outward, on the side of its atom away from the middle of the panel's drawing (snapped to 30 degrees),
+        TEXT_NEAR_GAP from the atom, when that is free of the panel's atoms, bonds and earlier texts, else at the free
+        place nearest to it, a name preferring a place nearer its own molecule than any other (so that it does not read
+        as the name of another molecule's atom).  A "near" text wider than TEXT_FOLD goes in two lines only when that
+        places it better than one line (freer, then nearer), aligned toward its atom (left when it stands right of the atom, right when left, centered above or below).  The spec's dir and
+        dist are not used, except by a text without letters or digits (a "+") and by an "xy" text whose molecule was
+        drawn afresh (Layout.align_hand), which keep the place they ask.  Each gets its box; (x, y) is the middle of it."""
         from specutil import plain_text as plain
         bpt = self.style['bond_length_pt']
         p = self.panels[self.pidx[pid]]
@@ -2245,6 +3213,12 @@ class Layout(object):
             pa, pb = self.xy[a['sid']][a['atom']], self.xy[b['sid']][b['atom']]
             count = max(2, int(dist(pa, pb) / .15))
             pts += [(add(pa, (pb[0] - pa[0], pb[1] - pa[1]), k / count), False) for k in range(count + 1)]
+        for b in p['boxes']:            # the two sides of a transition state's brackets, drawn round its species (arrange)
+            if b.get('ts'):
+                x1, y1, x2, y2 = self.bbox(['%s.%s' % (pid, k) for k in b['species']])
+                x1, y1, x2, y2 = x1 - b['pad'], y1 - b['pad'], x2 + b['pad'], y2 + b['pad']
+                count = max(2, int((y2 - y1) / .15))
+                pts += [((x, y1 + (y2 - y1) * k / count), False) for x in (x1, x2) for k in range(count + 1)]
         boxes, names = [], []
         for sid in sids:
             ex = self.expanded(sid, self.xy[sid])
@@ -2258,64 +3232,99 @@ class Layout(object):
             lo, hi = max(ba[1], bb[1]), min(ba[3], bb[3])    # the heights both reach, else halfway between them
             x, y = (ba[2] + bb[0]) / 2.0, (lo + hi) / 2.0 if lo <= hi else (ba[1] + ba[3] + bb[1] + bb[3]) / 4.0
             out.append({'text': '+', 'x': x, 'y': y, 'size': size, 'align': 'center', 'box': (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)})
-        for t in p['texts']:
-            w, h = text_width(plain(t['text']), t['size'], bpt), CAP * t['size'] / bpt
-            shift = {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[t['align']]    # anchor x -> middle of the box: x + shift
+        centre = self.panel_points(pid)
+        centre = (sum(q[0] for q, _ in centre) / len(centre), sum(q[1] for q, _ in centre) / len(centre)) if centre else None
+        for ti, t in enumerate(p['texts']):
+            if (pid, ti) in self.plus_text:
+                continue
+            t = self.text_over.get((pid, ti), t)
+            # placed by the rule (outward, TEXT_NEAR_GAP, folded, aligned toward the atom): a "near" name
+            ruled = 'xy' not in t and not t.get('from_xy') and any(ch.isalnum() for ch in plain(t['text']))
+            # two lines (TEXT_FOLD) only when that places it better (freer, then nearer the asked place); else one line
+            variants = [t['text']]
+            if ruled and fold_text(t['text'], t['size'], bpt) != t['text']:
+                variants.append(fold_text(t['text'], t['size'], bpt))
+            chosen = None
+            for text in variants:
+                lines = text.split('\n')
+                w = max(text_width(plain(ln), t['size'], bpt) for ln in lines)
+                h = (CAP + TEXT_LINE * (len(lines) - 1)) * t['size'] / bpt
+                align = t['align']
 
-            def box_at(x, y):
-                return (x + shift - w / 2.0, y - h / 2.0, x + shift + w / 2.0, y + h / 2.0)
-            if 'xy' in t:
-                x, y = t['xy']
-            else:
-                r = t['near']
-                apt = self.xy[r['sid']][r['atom']]
-                # a name (letters or digits, not a "+") prefers a place nearer its own molecule than any other
-                own_pts = [q for q, _ in self.points_of(r['sid'], self.xy[r['sid']])] \
-                    if r['sid'] in self.xy and any(ch.isalnum() for ch in plain(t['text'])) else []
-                other_pts = [q for sid in sids if sid != r['sid'] for q, _ in self.points_of(sid, self.xy[sid])]
+                def box_at(c, w=w, h=h):          # c: the middle of the box
+                    return (c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0)
+                if 'xy' in t:
+                    c = (t['xy'][0] + {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align], t['xy'][1])
+                else:
+                    r = t['near']
+                    apt = self.xy[r['sid']][r['atom']]
+                    labeled = [q for q, lab in pts if lab and dist(q, apt) > 1e-6]
+                    # a name (letters or digits, not a "+") prefers a place nearer its own molecule than any other
+                    own_pts = [q for q, _ in self.points_of(r['sid'], self.xy[r['sid']])] \
+                        if r['sid'] in self.xy and any(ch.isalnum() for ch in plain(t['text'])) else []
+                    other_pts = [q for sid in sids if sid != r['sid'] for q, _ in self.points_of(sid, self.xy[sid])]
 
-                def gap_to(b, qs):
-                    return min((math.hypot(max(b[0] - q[0], 0.0, q[0] - b[2]), max(b[1] - q[1], 0.0, q[1] - b[3]))
-                                for q in qs), default=float('inf'))
-                d = float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP
-                dirs, dists = near_candidates(t.get('dir'), d)
-                best = None
-                for k, dg in enumerate(dirs):
-                    for j, dd in enumerate(dists):
-                        u = vec(dg)                   # dd is the gap from the atom to the near edge of the text
-                        c = add(apt, u, dd + abs(u[0]) * w / 2.0 + abs(u[1]) * h / 2.0)
-                        x, y = c[0] - shift, c[1]
-                        b = box_at(x, y)
-                        coll, near = 0.0, 0.0
-                        for q, lab in pts:
-                            g = max(b[0] - q[0], q[0] - b[2], b[1] - q[1], q[1] - b[3])
-                            need = 0.45 if lab else 0.25
-                            if g < need:
-                                coll += (need - g) ** 2
-                        for b2 in boxes + [o['box'] for o in out]:
-                            ox = min(b[2], b2[2]) - max(b[0], b2[0])
-                            oy = min(b[3], b2[3]) - max(b[1], b2[1])
-                            if ox > -0.15 and oy > -0.15:
-                                coll += (ox + 0.15) * (oy + 0.15) * 4
-                        # other names (texts, residue names) TEXT_APART away, and atom labels at its height (read on
-                        # as one string with it), wished but not required
-                        for b2 in names + [o['box'] for o in out if o['text'] != '+']:
-                            near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
-                        for b2 in boxes:
-                            if b2[2] - b2[0] > 0.3 and min(b[3], b2[3]) - max(b[1], b2[1]) > 0:
+                    def gap_to(b, qs):
+                        return min((math.hypot(max(b[0] - q[0], 0.0, q[0] - b[2]), max(b[1] - q[1], 0.0, q[1] - b[3]))
+                                    for q in qs), default=float('inf'))
+                    if ruled:
+                        d = TEXT_NEAR_GAP
+                        v = (apt[0] - centre[0], apt[1] - centre[1]) if centre else (0.0, 0.0)
+                        out_dir = round(math.degrees(math.atan2(-v[1], v[0])) / 30.0) * 30.0 % 360.0 \
+                            if math.hypot(*v) > 1e-6 else None
+                        dirs, dists = near_candidates(out_dir, d)
+                        dists = dists[:1] + [TEXT_NEAR_CLOSE] + dists[1:]     # closer in, after the usual distance
+                        dirs = [dg for k, d0 in enumerate(dirs) for dg in ((d0,) if k == 0 else (d0, (d0 + (15.0 if (d0 - dirs[0]) % 360.0 < 180.0 else -15.0)) % 360.0))]  # and 15 degrees between
+                    else:
+                        d = float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP
+                        dirs, dists = near_candidates(t.get('dir'), d)
+                    best = None
+                    for k, dg in enumerate(dirs):
+                        for j, dd in enumerate(dists):
+                            u = vec(dg)                   # dd is the gap from the atom to the near edge of the text
+                            c = add(apt, u, dd + abs(u[0]) * w / 2.0 + abs(u[1]) * h / 2.0)
+                            b = box_at(c)
+                            coll, near = 0.0, 0.0
+                            for q, lab in pts:
+                                g = max(b[0] - q[0], q[0] - b[2], b[1] - q[1], q[1] - b[3])
+                                need = 0.45 if lab else 0.25
+                                if g < need:
+                                    coll += (need - g) ** 2
+                            for b2 in boxes + [o['box'] for o in out]:
+                                ox = min(b[2], b2[2]) - max(b[0], b2[0])
+                                oy = min(b[3], b2[3]) - max(b[1], b2[1])
+                                if ox > -0.15 and oy > -0.15:
+                                    coll += (ox + 0.15) * (oy + 0.15) * 4
+                            # other names (texts, residue names) TEXT_APART away, and atom labels at its height (read on
+                            # as one string with it), wished but not required
+                            for b2 in names + [o['box'] for o in out if o['text'] != '+']:
                                 near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
-                        # a free place nearest the asked one, apart from other names if any place is; when every place
-                        # touches something, the least touched
-                        foreign = bool(own_pts) and gap_to(b, other_pts) < gap_to(b, own_pts) - 1e-6
-                        key = (coll > 1e-9, round(coll, 6) if coll > 1e-9 else 0.0, foreign, near > 1e-9,
-                               round(near, 6) if near > 1e-9 else 0.0, k + j, k)
-                        if best is None or key < best[0]:
-                            best = (key, (x, y), dg, dd, k + j)
-                (x, y) = best[1]
-                if best[4] > 0 and t.get('dir') is not None:
-                    self.notes.append('panel %s text %r: the place asked by "near" (%.0f degrees, %.2f) is taken; put at '
-                                      '%.0f degrees, %.2f' % (pid, t['text'], float(t['dir']), d, best[2] % 360.0, best[3]))
-            out.append({'text': t['text'], 'x': x, 'y': y, 'size': t['size'], 'align': t['align'], 'box': box_at(x, y),
+                            for b2 in boxes:
+                                if b2[2] - b2[0] > 0.3 and min(b[3], b2[3]) - max(b[1], b2[1]) > 0:
+                                    near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
+                            # a free place nearest the asked one, apart from other names if any place is; when every place
+                            # touches something, the least touched
+                            foreign = bool(own_pts) and gap_to(b, other_pts) < gap_to(b, own_pts) - 1e-6
+                            # a name much nearer another atom's letters than its own atom reads as that atom's name
+                            misread = ruled and gap_to(b, labeled) + TEXT_MISREAD < gap_to(b, [apt])
+                            key = (coll > 1e-9, round(coll, 6) if coll > 1e-9 else 0.0, foreign, misread, near > 1e-9,
+                                   round(near, 6) if near > 1e-9 else 0.0, k + j, k)
+                            if best is None or key < best[0]:
+                                best = (key, c, dg, dd, k + j)
+                    c = best[1]
+                    if ruled:                             # read toward the atom: right of it left-aligned, left of it right-aligned
+                        ux = vec(best[2])[0]
+                        align = 'center' if abs(ux) < 1e-6 else 'left' if ux > 0 else 'right'
+                    elif best[4] > 0 and t.get('dir') is not None:
+                        self.notes.append('panel %s text %r: the place asked by "near" (%.0f degrees, %.2f) is taken; put at '
+                                          '%.0f degrees, %.2f' % (pid, t['text'], float(t['dir']), d, best[2] % 360.0, best[3]))
+                score = best[0][:4] + (best[0][6],) if 'xy' not in t else None   # touching, misread, steps from the asked place
+                if chosen is None or (chosen[0] is not None and (score[:4] < chosen[0][:4] or (
+                        score[:4] == chosen[0][:4] and score[4] < chosen[0][4] - TEXT_FOLD_SLACK))):
+                    chosen = (score, text, w, h, c, align, box_at(c))
+            _, text, w, h, c, align, box = chosen
+            x = c[0] - {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align]
+            out.append({'text': text, 'x': x, 'y': c[1], 'size': t['size'], 'align': align, 'box': box,
                         **({'near': '%s:%s' % (t['near']['sid'], t['near']['atom'])} if 'xy' not in t else {})})
         return out
 
@@ -2325,6 +3334,19 @@ class Layout(object):
         mol = self.mol[sid]
         return [self.label_box(sid, m, ex, name=True) for m in ex
                 if m in mol.idx and specutil.atom_kind(self.sp[sid], mol.atoms[mol.idx[m]]) == 'residue']
+
+    def residue_names_with_descent(self, sid):
+        """The atoms of a placed species whose label has a descender (Asp102, Gly193, Pep, Lys)."""
+        import specutil
+        mol = self.mol[sid]
+        ex = self.expanded(sid, self.xy[sid])
+        out = []
+        for m in ex:
+            if m in mol.idx:
+                text = specutil.plain_text(specutil.label_text(self.sp[sid], mol.atoms[mol.idx[m]], ex) or '')
+                if re.search('[gjpqy]', text):
+                    out.append(m)
+        return out
 
     def name_room(self, p):
         """Residue names of two molecules at one height keep TEXT_APART between them: the right molecule, and every
@@ -2355,6 +3377,32 @@ class Layout(object):
                 if o != keep and o in self.xy and self.bbox([o])[0] >= start - 1e-9:
                     self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
 
+    def free_plus(self, p):
+        """A free "+" text of a panel (xy or near) standing between two of its species becomes a plus pair (left, right
+        species keys), so that the layout places the sign and the species as for "plus"."""
+        from specutil import plain_text as plain
+        out = []
+        sids = ['%s.%s' % (p['id'], k) for k in p['species'] if '%s.%s' % (p['id'], k) in self.xy]
+        for ti, t in enumerate(p['texts']):
+            t = self.text_over.get((p['id'], ti), t)
+            if plain(t['text']).strip() != '+':
+                continue
+            if 'xy' in t:
+                x = t['xy'][0]
+            elif t.get('near') and t['near'].get('sid') in self.xy:
+                apt = self.xy[t['near']['sid']][t['near']['atom']]
+                x = add(apt, vec(float(t.get('dir') or 0.0)), float(t['dist']) if t.get('dist') is not None else TEXT_NEAR_GAP)[0]
+            else:
+                continue
+            boxes = {sid: self.bbox([sid]) for sid in sids}
+            left = [sid for sid in sids if boxes[sid][2] <= x]
+            right = [sid for sid in sids if boxes[sid][0] >= x]
+            if left and right:
+                a = max(left, key=lambda sid: boxes[sid][2])
+                b = min(right, key=lambda sid: boxes[sid][0])
+                out.append((ti, a.split('.', 1)[1], b.split('.', 1)[1]))
+        return out
+
     def plus_pairs(self, p):
         """The species pairs of a panel's plus, each as (left, right): as written ("a + b"), or the other way round
         where the second already stands left of the first at a height the first reaches."""
@@ -2379,12 +3427,17 @@ class Layout(object):
                 dy = (ba[1] + ba[3] - bb[1] - bb[3]) / 2.0
                 self.xy[b] = {m: (x + max(0.0, short), y + dy) for m, (x, y) in self.xy[b].items()}
                 continue
-            if short <= 1e-9:
-                continue
-            for key in p['species']:
-                o = '%s.%s' % (p['id'], key)
-                if o != a and self.bbox([o])[0] >= bb[0] - 1e-9:
-                    self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
+            if short > 1e-9:
+                for key in p['species']:
+                    o = '%s.%s' % (p['id'], key)
+                    if o != a and self.bbox([o])[0] >= bb[0] - 1e-9:
+                        self.xy[o] = {m: (x + short, y) for m, (x, y) in self.xy[o].items()}
+            # the shorter species of the pair stands at the middle height of the taller one (the sign between them)
+            ba, bb = self.bbox([a]), self.bbox([b])
+            low, high = (b, a) if bb[3] - bb[1] <= ba[3] - ba[1] else (a, b)
+            bl, bh = self.bbox([low]), self.bbox([high])
+            dy = (bh[1] + bh[3] - bl[1] - bl[3]) / 2.0
+            self.xy[low] = {m: (x, y + dy) for m, (x, y) in self.xy[low].items()}
 
     def wrap_rows(self, order, pboxes, need, title_gap):
         """Rows for panels the input did not arrange: one row when it fits ROW_WIDTH_PT, else the fewest rows of two or
@@ -2427,13 +3480,33 @@ class Layout(object):
         size = self.style['font_size_pt']
         pboxes, ptexts = {}, {}
         for p in self.panels:
+            for ti, a, b in self.free_plus(p):
+                self.plus_text.add((p['id'], ti))
+                p['plus'] = list(p.get('plus', [])) + [[a, b]]
             self.plus_room(p)
             self.name_room(p)
             sids = ['%s.%s' % (p['id'], k) for k in p['species']]
             box = self.bbox(sids) if sids else (0.0, -0.5, 2.0, 0.5)
             ptexts[p['id']] = self.place_texts(p['id'])
+            # an "xy" text wholly below the structures of a titled panel is a note to the title: it goes on a line
+            # under the title, centered with it (placed with the titles), so the title stays just under the structures
+            for t in ptexts[p['id']]:
+                if p.get('title') and sids and not t.get('near') and t['text'] != '+' and t['box'][1] > box[3]:
+                    t['under_title'] = True
             for t in ptexts[p['id']]:                 # the panel's box holds its texts too
+                if t.get('under_title'):
+                    continue
                 box = (min(box[0], t['box'][0]), min(box[1], t['box'][1]), max(box[2], t['box'][2]), max(box[3], t['box'][3]))
+            # the box reaches down to the descenders (g, j, p, q, y) of its lowest names and texts, so that the
+            # title keeps its white under them
+            from specutil import plain_text as _plain
+            desc = DESCENT * size / bpt
+            low = [self.label_box(sid, m, self.expanded(sid, self.xy[sid]), name=True)
+                   for sid in sids for m in self.residue_names_with_descent(sid)]
+            low += [t['box'] for t in ptexts[p['id']] if not t.get('under_title')
+                    and re.search('[gjpqy]', _plain(t['text']).split('\n')[-1])]
+            for b in low:
+                box = (box[0], box[1], box[2], max(box[3], b[3] + desc))
             pboxes[p['id']] = box
             for frame in p['boxes']:
                 if frame.get('ts'):
@@ -2448,17 +3521,22 @@ class Layout(object):
         for r in arrows:
             w = max([text_width(t, size, bpt) for t in (r.get('above'), r.get('below')) if t] or [0.0])
             need[(r['from'], r['to'])] = max(ARROW_MIN, w + 0.8) if r.get('length') is None else float(r['length'])
-        # titles (centered under each panel's anchor, below) of two neighbors in a row keep TITLE_SEP between them:
-        # the gap between the two panels' boxes this needs
+        # titles (centered under each panel's structures, below) of two neighbors in a row keep TITLE_SEP between
+        # them: the gap between the two panels' boxes this needs
         from specutil import plain_text
         title_pt = float(self.style.get('title_size_pt') or size)
+
+        def title_cx(pid):
+            """The middle of the panel's structures (all its species), or of its box when it has none."""
+            p = self.panels[self.pidx[pid]]
+            ab = self.bbox(['%s.%s' % (pid, k) for k in p['species']]) if p['species'] else pboxes[pid]
+            return (ab[0] + ab[2]) / 2.0
 
         def title_span(pid):
             p = self.panels[self.pidx[pid]]
             if not p.get('title'):
                 return None
-            ab = self.bbox(['%s.%s' % (pid, p['species'][0])]) if p['species'] else pboxes[pid]
-            cx, w = (ab[0] + ab[2]) / 2.0, text_width(plain_text(p['title']), title_pt, bpt)
+            cx, w = title_cx(pid), text_width(plain_text(p['title']), title_pt, bpt)
             return cx - w / 2.0, cx + w / 2.0
 
         def title_gap(prev, pid):
@@ -2483,8 +3561,31 @@ class Layout(object):
         row_boxes = []
         for ri, row in enumerate(rows):
             x_cursor = 0.0
-            top = min(pboxes[p][1] for p in row)
-            bottom = max(pboxes[p][3] for p in row)
+            # Panels of a row share the middle height of their structures (the tallest panel's), so the row's
+            # arrows run through the middle of every panel
+            def smid(q):
+                pp = self.panels[self.pidx[q]]
+                sb = self.bbox(['%s.%s' % (q, k) for k in pp['species']]) if pp['species'] else pboxes[q]
+                return self.panel_middle(q, pboxes[q]), sb[3] - sb[1]
+            line = smid(max(row, key=lambda q: smid(q)[1]))[0]
+            drop = {}
+            # a panel sharing species with panels before it in the row (the same key, atoms of the same maps) is set
+            # at the median of the heights those atoms ask for over all those panels, so the compounds that stay put
+            # run level along the row and the atoms of a reacting one (which move) do not pull it off
+            for ci, q in enumerate(row):
+                asks = [drop[prev] + self.xy['%s.%s' % (prev, k)][m][1] - self.xy['%s.%s' % (q, k)][m][1]
+                        for prev in row[:ci]
+                        for k in self.panels[self.pidx[q]]['species']
+                        if '%s.%s' % (prev, k) in self.xy and '%s.%s' % (q, k) in self.xy
+                        for m in self.xy['%s.%s' % (q, k)] if m in self.xy['%s.%s' % (prev, k)]]
+                if asks:
+                    asks.sort()
+                    n = len(asks)
+                    drop[q] = asks[n // 2] if n % 2 else (asks[n // 2 - 1] + asks[n // 2]) / 2.0
+                    continue
+                drop[q] = line - smid(q)[0]
+            bottom = max(pboxes[p][3] + drop[p] for p in row)
+            top = min(pboxes[p][1] + drop[p] for p in row)
             dy = 0.0 if ri == 0 else y_cursor - top
             for ci, pid in enumerate(row):
                 box = pboxes[pid]
@@ -2501,30 +3602,50 @@ class Layout(object):
                     x_cursor = offsets[prev][0] + pboxes[prev][2] + gap
                 elif left_arrow is not None:
                     x_cursor = 2 * ARROW_GAP + row_len.get(ri, ARROW_MIN)
-                offsets[pid] = (x_cursor - box[0], dy)
+                offsets[pid] = (x_cursor - box[0], dy + drop[pid])
             row_boxes.append((top + dy, bottom + dy))
             # A vertical arrow needs its full length below the title and above the next panel.
             column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
             row_gap = max([ROW_GAP] + [L + 0.6 for L in column_lengths])
-            y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap
-        # titles: one height per row, centered under each panel's anchor
+            notes = [TEXT_LINE * t['size'] / bpt for q in row for t in ptexts[q] if t.get('under_title')]
+            y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap + max(notes or [0.0])
+        # titles: one height per row, centered under each panel's structures
         titles = {}
         for ri, row in enumerate(rows):
             ty = row_boxes[ri][1] + TITLE_GAP
             for pid in row:
-                p = self.panels[self.pidx[pid]]
-                if p['species']:
-                    ab = self.bbox(['%s.%s' % (pid, p['species'][0])])
-                    cx = (ab[0] + ab[2]) / 2.0
-                else:
-                    cx = (pboxes[pid][0] + pboxes[pid][2]) / 2.0
-                titles[pid] = (cx + offsets[pid][0], ty)
+                titles[pid] = (title_cx(pid) + offsets[pid][0], ty)
+                for t in ptexts[pid]:             # a note to the title: the line under it, centered with it
+                    if t.get('under_title'):
+                        w = t['box'][2] - t['box'][0]
+                        h = t['box'][3] - t['box'][1]
+                        cx = title_cx(pid)
+                        cy = ty - offsets[pid][1] + TEXT_LINE * max(title_pt, t['size']) / bpt
+                        t.update(x=cx, y=cy, align='center', box=(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0))
         # move everything into the figure frame
         xy_out = {}
         for sid, xy in self.xy.items():
             ox, oy = offsets[self.sp[sid]['panel']]
             xy_out[sid] = {m: (x + ox, y + oy) for m, (x, y) in xy.items()}
-        # reaction arrows
+        # reaction arrows: the straight arrows of a row (and one coming into it from the row before) share one height,
+        # the mean of the middle heights of the row's panels (the species of a panel taken as one)
+        def mid(pid):
+            p = self.panels[self.pidx[pid]]
+            return self.panel_middle(pid, pboxes[pid]) + offsets[pid][1]
+        row_y = {ri: sum(mid(q) for q in row) / len(row) for ri, row in enumerate(rows)}
+        # a row with a compound in more than one of its panels (the same key) puts its arrows at the mean middle height
+        # of that compound's boxes instead
+        for ri, row in enumerate(rows):
+            keys = [k for q in row for k in self.panels[self.pidx[q]]['species']]
+            mids = []
+            for q in row:
+                sids = ['%s.%s' % (q, k) for k in self.panels[self.pidx[q]]['species']
+                        if keys.count(k) > 1 and '%s.%s' % (q, k) in self.xy]
+                if sids:
+                    b = self.bbox(sids)
+                    mids.append((b[1] + b[3]) / 2.0 + offsets[q][1])
+            if mids:
+                row_y[ri] = sum(mids) / len(mids)
         rarrows = []
         for r in arrows:
             a, b = r['from'], r['to']
@@ -2537,6 +3658,16 @@ class Layout(object):
                 # not one panel's anchor: the anchor can move when the reacting part changes between rows.
                 x = (max(ba[0], bb[0]) + min(ba[2], bb[2])) / 2.0
                 upper, lower_box = (a, bb) if row_of[a] < row_of[b] else (b, ba)
+                # it starts just under the upper panel's title, so it runs beside the title (TITLE_SEP / 2 from its
+                # ends) when the common x range has room there, the nearer side first
+                span = title_span(upper)
+                if span is not None:
+                    lo_t, hi_t = span[0] + offsets[upper][0] - TITLE_SEP / 2.0, span[1] + offsets[upper][0] + TITLE_SEP / 2.0
+                    lo_c, hi_c = max(ba[0], bb[0]), min(ba[2], bb[2])
+                    if lo_t < x < hi_t:
+                        sides = sorted([c for c in (lo_t, hi_t) if lo_c <= c <= hi_c], key=lambda c: abs(c - x))
+                        if sides:
+                            x = sides[0]
                 y1, y2 = titles[upper][1] + 0.6, lower_box[1] - 0.5
                 if row_of[a] > row_of[b]:
                     y1, y2 = y2, y1
@@ -2547,16 +3678,16 @@ class Layout(object):
                                        xy_out[r[k]['sid']][r[k]['atom']][1] + r[k]['dxy'][1]) for k in ('from_pt', 'to_pt')]
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[b] == col_of[a] + 1:
-                y = (self.anchor_midline(a) + oya + self.anchor_midline(b) + oyb) / 2.0
+                y = row_y[row_of[b]]
                 x1 = ba[2] + ARROW_GAP
                 x2 = bb[0] - ARROW_GAP
                 rarrows.append({'kind': r['kind'], 'x1': x1, 'y1': y, 'x2': x2, 'y2': y, 'above': r.get('above'), 'below': r.get('below')})
             elif row_of[a] == row_of[b] and col_of[a] == col_of[b] + 1:
-                y = (self.anchor_midline(a) + oya + self.anchor_midline(b) + oyb) / 2.0
+                y = row_y[row_of[b]]
                 rarrows.append({'kind': r['kind'], 'x1': ba[0] - ARROW_GAP, 'y1': y, 'x2': bb[2] + ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
             else:
-                y = self.anchor_midline(b) + oyb
+                y = row_y[row_of[b]]
                 rarrows.append({'kind': r['kind'], 'x1': bb[0] - ARROW_GAP - L, 'y1': y, 'x2': bb[0] - ARROW_GAP, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
         for ra, r in zip(rarrows, arrows):                # one drawn arrow per asked arrow, in order
