@@ -1696,12 +1696,54 @@ def _turned_from_earlier(lay, sid, xy):
     return 1.0 if mirrored else deg / 180.0
 
 
+def _ring_mirrored(lay, sid, old, new):
+    """Whether a move of molecule sid from old to new mirrors a ring it carries against the same molecule in the
+    nearest earlier panel: the moved atoms that are ring atoms there and here (bond orders aside, so a resonance form
+    keeps its ring), at least 3, stand the earlier way round in old and mirrored in new.  Measured with or without the
+    layout's orientation search."""
+    ref = lay.earlier(sid)
+    if ref is None:
+        return False
+    mol, rmol, there = lay.mol[sid], lay.mol[ref], lay.xy[ref]
+    maps = [m for m in new if m in mol.idx and m in rmol.idx and m in there and mol.in_ring[mol.idx[m]]
+            and rmol.in_ring[rmol.idx[m]] and layout.dist(old[m], new[m]) > 1e-6]
+    if len(maps) < 3:
+        return False
+    there = {m: there[m] for m in maps}
+    mirrored = lambda xy: layout.orientation({m: xy[m] for m in maps}, there)[2]
+    return not mirrored(old) and mirrored(new)
+
+
+def _name_runs(lay, sid):
+    """How far each residue name of species sid falls short of layout.TEXT_APART from an atom label of the species
+    that stands at its height and is not bonded to its atom: the two read on as one string (as place_texts keeps a
+    text from labels at its height).  The sum of the squared shortfalls (bond lengths)."""
+    _, _, labels, _ = _species_part(lay, sid)
+    owners = _name_owners(lay, labels)
+    if not any(owners):
+        return 0.0
+    mol = lay.mol[sid]
+    xy = lay.expanded(sid, lay.xy[sid])
+    total = 0.0
+    for (ref, _), owner in zip(labels, owners):
+        if owner is None:
+            continue
+        m = int(ref.rsplit(':', 1)[1])
+        name = lay.label_box(sid, m, xy, name=True)
+        bonded = {sid + ':' + str(mol.map[j]) for j in mol.adj[mol.idx[m]]}
+        for (other, box), o in zip(labels, owners):
+            if o is None and other not in bonded and min(name[3], box[3]) - max(name[1], box[1]) > 0:
+                total += max(0.0, layout.TEXT_APART - layout._box_gap(name, box)) ** 2
+    return total
+
+
 def untangle_letters(lay):
     """Layout.run, before the satellites and settle: a species whose letters come closer than the letters check
     (LETTER_CLEAR_PT) to its own letters or bonds, counted as the check counts them (_letter_shortfall), tries the
     branch moves of the automatic layout search (_alternatives) before the first drawing; a move is kept only when it
-    lowers that shortfall without a worse geometry, the best first, at most MAX_MOVES.  At a metal
-    only the moves that keep the bond angles (swaps, reflections) are tried."""
+    lowers that shortfall without a worse geometry, without mirroring a ring against the step before (_ring_mirrored)
+    and without bringing a residue name nearer an atom label at its height (_name_runs), the best first, at most
+    MAX_MOVES.  At a metal only the moves that keep the bond angles (swaps, reflections) are tried."""
     from iupac_features import METALS
     gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
     original = copy.deepcopy(lay.xy)
@@ -1717,14 +1759,18 @@ def untangle_letters(lay):
             geometry = _species_part(lay, sid)[0]
             roots = _crowded_roots(lay, sid, gap)
             xy, best = lay.xy[sid], None
+            runs = _name_runs(lay, sid)
             for candidate, reason in _alternatives(lay, sid, roots):
                 if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
                     continue
                 if not _hand_shape_kept(lay, sid, candidate, original):
                     continue
+                if _ring_mirrored(lay, sid, xy, candidate):
+                    continue        # a ring stays the way round it stands in the step before
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
-                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9:
+                if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
+                        and _name_runs(lay, sid) <= runs + 1e-9:
                     # of moves that leave the same shortfall, the one keeping the way round the molecule stands in the
                     # nearest earlier panel
                     turn = _turned_from_earlier(lay, sid, candidate)
